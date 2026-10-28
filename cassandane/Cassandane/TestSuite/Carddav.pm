@@ -24,7 +24,7 @@ sub new
 
     my $config = Cassandane::Config->default()->clone();
     $config->set(caldav_realm => 'Cassandane');
-    $config->set(httpmodules => 'carddav caldav');
+    $config->set(httpmodules => 'carddav caldav dblookup');
     $config->set(httpallowcompress => 'no');
     $config->set(vcard_max_size => 100000);
 

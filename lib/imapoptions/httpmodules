@@ -1,7 +1,7 @@
 Name: httpmodules
 Type: BITFIELD
-Allowed-Values: admin caldav carddav convert freebusy jmap prometheus tzdist
- webdav
+Allowed-Values: admin caldav carddav convert dblookup freebusy jmap prometheus
+ tzdist webdav
 Default-Value:
 Last-Modified: 3.14.0
 
@@ -10,5 +10,9 @@ Space-separated list of HTTP modules that will be enabled in
 different :imapdconf:`httpmodules` value, is supported.
 
 Note that "freebusy" depends on "caldav" being enabled.
+
+The "dblookup" module answers lookups about any user's data without
+authentication, so only enable it on an httpd that untrusted clients cannot
+reach.
 
 The "convert" module is experimental and is not meant for production use.
