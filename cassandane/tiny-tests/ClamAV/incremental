@@ -1,0 +1,63 @@
+#!perl
+use Cassandane::Tiny;
+
+# This test uses the AV engine, which can be very slow to initialize.
+sub test_incremental
+    :NoAltNamespace
+    ($self)
+{
+    $self->{store}->set_fetch_attributes(qw(uid flags));
+
+    my $talk = $self->{store}->get_client();
+    $talk->select("INBOX");
+    $talk->uid(1);
+
+    my $n = 0;
+    my $virusscan = sub {
+        my (@args) = @_;
+        my $out = "$self->{instance}->{basedir}/$self->{_name}-cyr_virusscan-"
+                  . $n++ . ".stdout";
+        $self->{instance}->run_command(
+            { cyrus => 1,
+              redirects => { 'stdout' => $out },
+            }, 'cyr_virusscan', @args);
+        $out = slurp_file($out);
+        xlog $self, $out;
+        return $out;
+    };
+
+    $self->{store}->set_folder("INBOX");
+    my %exp;
+    $exp{1} = $self->make_message("eicar attached, first", uid => 1, $self->eicar_attached);
+    $exp{2} = $self->make_message("clean", uid => 2);
+    $self->check_messages(\%exp, ( keyed_on => 'uid' ));
+
+    # nothing recorded yet: the first incremental run scans everything
+    my $out = $virusscan->('-I');
+    $self->assert_matches(qr/user\.cassandane\s+1\s+UNREAD\s+Eicar(?:-Test){0,1}-Signature/, $out);
+    $self->assert_matches(qr/1 infected messages found/, $out);
+    $self->assert_matches(qr/0 messages scanned by an earlier incremental run were skipped/, $out);
+
+    # nothing has changed since: the mailbox is skipped without being walked
+    $out = $virusscan->('-I');
+    $self->assert_does_not_match(qr/user\.cassandane\s+1\s+/, $out);
+    $self->assert_matches(qr/0 infected messages found/, $out);
+    $self->assert_matches(qr/1 mailboxes unchanged since the last incremental run were skipped/, $out);
+
+    # a new infected message: only it is scanned, however long ago the last run was
+    $exp{3} = $self->make_message("eicar attached, second", uid => 3, $self->eicar_attached);
+    $out = $virusscan->('-I', '-r');
+    $self->assert_matches(qr/user\.cassandane\s+3\s+UNREAD\s+Eicar(?:-Test){0,1}-Signature/, $out);
+    $self->assert_does_not_match(qr/user\.cassandane\s+1\s+/, $out);
+    $self->assert_matches(qr/1 infected messages removed/, $out);
+    $self->assert_matches(qr/2 messages scanned by an earlier incremental run were skipped/, $out);
+    delete $exp{3};
+    $self->check_messages(\%exp, ( keyed_on => 'uid' ));
+
+    # a full run (without -I) still considers everything
+    $out = $virusscan->('-r');
+    $self->assert_matches(qr/user\.cassandane\s+1\s+UNREAD\s+Eicar(?:-Test){0,1}-Signature/, $out);
+    $self->assert_matches(qr/1 infected messages removed/, $out);
+    delete $exp{1};
+    $self->check_messages(\%exp, ( keyed_on => 'uid' ));
+}

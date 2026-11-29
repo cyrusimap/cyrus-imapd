@@ -17,6 +17,7 @@
 
 /* cyrus includes */
 #include "assert.h"
+#include "cyrusdb.h"
 #include "global.h"
 #include "append.h"
 #include "index.h"
@@ -61,6 +62,7 @@ struct scan_rock {
     int user_infected;
     int total_infected;
     int mailboxes_scanned;
+    modseq_t scanned_upto;
 };
 
 /* globals for callback functions */
@@ -72,6 +74,13 @@ static struct infected_mbox *public = NULL;
 static struct infected_mbox *user = NULL;
 
 static int verbose = 0;
+
+/* -I: per mailbox (by uniqueid), the highestmodseq of its last complete
+ * incremental scan; messages created at or before it are not rescanned */
+static int incremental = 0;
+static struct db *scandb = NULL;
+static unsigned long mailboxes_unchanged = 0;
+static unsigned long messages_skipped = 0;
 
 /* abstract definition of a virus scan engine */
 struct scan_engine {
@@ -217,9 +226,12 @@ static struct scan_engine engine = { "<None Configured>", NULL, NULL, NULL, NULL
 #endif
 
 
+#define FNAME_VIRUSSCANDB "/virusscan.db"
+
 /* forward declarations */
 void usage(char *name) __attribute__((noreturn));
 int scan_me(struct findall_data *, void *);
+
 unsigned virus_check(struct mailbox *mailbox,
                      const struct index_record *record,
                      void *rock);
@@ -239,6 +251,64 @@ static const char *default_notification_template =
         "\tSubject: %MSG_SUBJECT%\n"
         "\tIMAP UID: %MSG_UID%\n";
 
+static int scandb_open(void)
+{
+    char *fname = xstrdupnull(config_getstring(IMAPOPT_VIRUSSCAN_DB_PATH));
+    if (!fname)
+        fname = strconcat(config_dir, FNAME_VIRUSSCANDB, (char *)NULL);
+
+    int r = cyrusdb_open(config_getstring(IMAPOPT_VIRUSSCAN_DB), fname,
+                         CYRUSDB_CREATE, &scandb);
+    if (r) {
+        fprintf(stderr, "cannot open %s: %s\n", fname, cyrusdb_strerror(r));
+        scandb = NULL;
+    }
+
+    free(fname);
+    return r;
+}
+
+static void scandb_close(void)
+{
+    if (scandb) cyrusdb_close(scandb);
+    scandb = NULL;
+}
+
+/* the highestmodseq recorded for a mailbox, 0 if none (scan it all) */
+static modseq_t scandb_get(const char *uniqueid)
+{
+    const char *data = NULL;
+    size_t datalen = 0;
+    char buf[32];
+    bit64 modseq = 0;
+
+    if (!uniqueid) return 0;
+    if (cyrusdb_fetch(scandb, uniqueid, strlen(uniqueid),
+                      &data, &datalen, NULL) || datalen >= sizeof(buf))
+        return 0;
+
+    memcpy(buf, data, datalen);
+    buf[datalen] = '\0';
+    if (parsenum(buf, NULL, datalen, &modseq)) return 0;
+
+    return modseq;
+}
+
+static void scandb_set(const char *uniqueid, modseq_t modseq)
+{
+    char buf[32];
+    int r, len;
+
+    if (!uniqueid) return;
+    len = snprintf(buf, sizeof(buf), MODSEQ_FMT, modseq);
+    r = cyrusdb_store(scandb, uniqueid, strlen(uniqueid), buf, len, NULL);
+    if (r) {
+        /* not fatal: the mailbox is simply scanned in full next time */
+        fprintf(stderr, "cannot record scan of %s: %s\n",
+                uniqueid, cyrusdb_strerror(r));
+    }
+}
+
 int main (int argc, char *argv[])
 {
     int opt;
@@ -250,10 +320,11 @@ int main (int argc, char *argv[])
     int r;
 
     /* keep this in alphabetical order */
-    static const char short_options[] = "C:nrs:v";
+    static const char short_options[] = "C:Inrs:v";
 
     static const struct option long_options[] = {
         /* n.b. no long option for -C */
+        { "incremental", no_argument, NULL, 'I' },
         { "notify", no_argument, NULL, 'n' },
         { "remove-infected", no_argument, NULL, 'r' },
         { "search", required_argument, NULL, 's' },
@@ -271,6 +342,10 @@ int main (int argc, char *argv[])
 
         case 's': /* IMAP SEARCH string */
             search_str = optarg;
+            break;
+
+        case 'I':
+            incremental = 1;
             break;
 
         case 'r':
@@ -291,6 +366,13 @@ int main (int argc, char *argv[])
     }
 
     cyrus_init(alt_config, "cyr_virusscan", 0, CONFIG_NEED_PARTITION_DATA);
+
+    if (incremental && scandb_open()) {
+        /* without the record, -I can't tell what is new: refuse rather
+         * than silently rescan (or skip) everything */
+        cyrus_done();
+        exit(EX_IOERR);
+    }
 
     memset(&srock, 0, sizeof(struct scan_rock));
 
@@ -358,6 +440,13 @@ int main (int argc, char *argv[])
            srock.mailboxes_scanned,
            srock.total_infected,
            disinfect ? "removed" : "found");
+    if (scandb) {
+        printf("%lu mailboxes unchanged since the last incremental run were skipped\n",
+               mailboxes_unchanged);
+        printf("%lu messages scanned by an earlier incremental run were skipped\n",
+               messages_skipped);
+        scandb_close();
+    }
 
     if (srock.searchargs) freesearchargs(srock.searchargs);
     else if (engine.destroy) engine.destroy(engine.state);
@@ -369,12 +458,14 @@ int main (int argc, char *argv[])
 
 void usage(char *name)
 {
-    printf("usage: %s [-C <alt_config>] [-s <imap-search-string>] [ -r [-n] ] [-v]\n"
+    printf("usage: %s [-C <alt_config>] [-I] [-s <imap-search-string>] [ -r [-n] ] [-v]\n"
            "\t[mboxpattern1 ... [mboxpatternN]]\n", name);
     printf("\tif no mboxpattern is given %s works on all mailboxes\n", name);
     printf("\t -s imap-search-string  Rather than scanning for viruses,\n"
            "\t    messages matching the search criteria will be treated as infected.\n"
            "\t    Useful for removing messages without a distinct signature, such as Phish.\n");
+    printf("\t -I incremental: only consider messages added since the last complete\n"
+           "\t    incremental scan of each mailbox (recorded in virusscan_db).\n");
     printf("\t -r remove infected messages\n");
     printf("\t -n notify mailbox owner of deleted messages via email\n");
     printf("\t -v verbose output\n");
@@ -419,6 +510,24 @@ int scan_me(struct findall_data *data, void *rock)
         return 0;
     }
 
+    srock->scanned_upto = 0;
+    if (scandb) {
+        modseq_t last = scandb_get(mailbox_uniqueid(mailbox));
+
+        if (last && mailbox->i.highestmodseq == last) {
+            /* nothing has changed since the last complete scan */
+            if (verbose) printf("Skipping %s (unchanged)\n", name);
+            mailbox_close(&mailbox);
+            mailboxes_unchanged++;
+            return 0;
+        }
+
+        /* a highestmodseq below what we recorded means the mailbox was
+         * restored or rebuilt: we can't trust the record, so scan it all */
+        if (mailbox->i.highestmodseq > last)
+            srock->scanned_upto = last;
+    }
+
     if (srock->searchargs) {
         r = index_open_mailbox(mailbox, NULL, &srock->idx_state);
         if (!r) r = mailbox_lock_index(mailbox, LOCK_EXCLUSIVE);
@@ -461,7 +570,12 @@ int scan_me(struct findall_data *data, void *rock)
     srock->i_mbox = i_mbox;
 
     if (verbose) printf("Scanning %s...\n", name);
-    mailbox_expunge(mailbox, NULL, virus_check, srock, NULL, EVENT_MESSAGE_EXPUNGE, /*limit*/0);
+    r = mailbox_expunge(mailbox, NULL, virus_check, srock, NULL, EVENT_MESSAGE_EXPUNGE, /*limit*/0);
+    if (scandb && !r) {
+        /* only a complete scan moves the mark: anything after it,
+         * including what we just expunged, is above this modseq */
+        scandb_set(mailbox_uniqueid(mailbox), mailbox->i.highestmodseq);
+    }
     if (srock->idx_state) index_close(&srock->idx_state);  /* closes mailbox */
     else mailbox_close(&mailbox);
 
@@ -510,6 +624,13 @@ unsigned virus_check(struct mailbox *mailbox,
     const char *virname =
         "Cyrus Administrator Targeted Removal (Phish, etc.)";
     int r = 0;
+
+    if (srock->scanned_upto && record->createdmodseq <= srock->scanned_upto) {
+        /* created before the last complete incremental scan of this mailbox */
+        if (srock->searchargs) srock->msgno++;
+        messages_skipped++;
+        return 0;
+    }
 
     if (srock->searchargs) {
         /* run the search program against this message */
