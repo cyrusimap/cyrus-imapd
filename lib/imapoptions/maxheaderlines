@@ -1,7 +1,7 @@
 Name: maxheaderlines
 Type: INT
 Default-Value: 1000
-Last-Modified: UNRELEASED
+Last-Modified: 3.14.0
 
 Maximum number of headers that will be processed into cache records.
 Default 1000.  If set to zero, it is unlimited.  A header counts once,
