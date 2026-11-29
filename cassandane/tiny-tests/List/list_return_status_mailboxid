@@ -1,0 +1,30 @@
+#!perl
+use Cassandane::Tiny;
+
+# LIST ... RETURN (STATUS (... MAILBOXID)) together with an item that needs
+# the mailbox to be opened (MESSAGES, UNSEEN, SIZE, HIGHESTMODSEQ) must
+# return the same MAILBOXID as STATUS does, not the contents of the
+# already-closed mailbox
+sub test_list_return_status_mailboxid
+    :min_version_3_1
+{
+    my ($self) = @_;
+
+    my $talk = $self->{store}->get_client();
+    $self->make_message("message 1") or die;
+
+    my $status = $talk->status('INBOX', '(mailboxid)');
+    my $mailboxid = $status->{mailboxid}[0];
+    $self->assert_not_null($mailboxid);
+
+    foreach my $item (qw(MESSAGES UNSEEN SIZE HIGHESTMODSEQ)) {
+        $talk->list('', 'INBOX', 'RETURN', ['STATUS', [$item, 'MAILBOXID']]);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+        my $res = $talk->get_response_code('status');
+        $self->assert_not_null($res->{INBOX});
+        $self->assert_str_equals($mailboxid, $res->{INBOX}{mailboxid}[0]);
+
+        $talk->clear_response_code('status');
+    }
+}

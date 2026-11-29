@@ -516,11 +516,18 @@ static int status_lookup_internal(const char *mboxname, const char *userid,
     r = mailbox_open_irl(mboxname, &mailbox);
     if (r) return r;
 
+    /* status_load_mailbox() points sdata->mailboxid into the mailbox,
+     * which is closed below: keep the caller's value (from the mbentry),
+     * which outlives this function */
+    const char *mailboxid = sdata->mailboxid;
+
     r = status_load_mailbox(mailbox, userid, statusitems, sdata);
 
     /* cache the new value while unlocking */
     if (!r) mailbox_unlock_index(mailbox, sdata);
     mailbox_close(&mailbox);
+
+    sdata->mailboxid = mailboxid;
 
     return r;
 }
