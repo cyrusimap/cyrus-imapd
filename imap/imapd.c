@@ -4421,6 +4421,15 @@ static char *normalize_mboxname(char *name, struct listargs *listargs)
     if (!nfc_name) return name;
 
     if (strcmp(nfc_name, name)) {
+        /* a mailbox stored under the name as sent keeps that name */
+        if (mboxname_is_stored_unnormalized(name,
+                                            &imapd_namespace,
+                                            imapd_userid))
+        {
+            free(nfc_name);
+            return name;
+        }
+
         if (listargs) {
             /* Setup to emit LIST response with OLDNAME */
             strarray_append(&listargs->pat, nfc_name);

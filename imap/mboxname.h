@@ -5,6 +5,8 @@
 #ifndef INCLUDED_MBOXNAME_H
 #define INCLUDED_MBOXNAME_H
 
+#include <stdbool.h>
+
 #include "auth.h"
 #include "libconfig.h"
 #include "logfmt.h"
@@ -92,6 +94,16 @@ void mbname_truncate_boxes(mbname_t *mbname, size_t len);
 void mbname_free(mbname_t **mbnamep);
 
 char *mboxname_from_external(const char *extname, const struct namespace *ns, const char *userid);
+
+/**
+ * Whether a mailbox has the UTF-8 name extname as sent, unnormalized.
+ * A mailbox created over IMAP UTF-7 can have a name that isn't NFC,
+ * which mboxname_from_external() then finds under that name.
+ */
+bool mboxname_is_stored_unnormalized(const char *extname,
+                                     const struct namespace *ns,
+                                     const char *userid);
+
 char *mboxname_to_external(const char *intname, const struct namespace *ns, const char *userid);
 
 

@@ -647,6 +647,41 @@ static bool utf8_is_valid(const char *s)
     return !counts.invalid && !counts.bytelen[0];
 }
 
+/* A mailbox created over IMAP UTF-7 keeps its name unnormalized,
+ * so look up a UTF-8 extname as sent, before normalizing it */
+static mbname_t *mbname_from_stored_utf8_extname(const char *extname,
+                                                 const struct namespace *ns,
+                                                 const char *userid)
+{
+    charset_t cs = charset_lookupname("utf-8");
+    char *sent =
+        charset_to_imaputf7(extname, strlen(extname), cs, ENCODING_NONE);
+    charset_free(&cs);
+    if (!sent) {
+        return NULL;
+    }
+
+    struct namespace sent_ns = *ns;
+    sent_ns.isutf8 = 0;
+    mbname_t *mbname = mbname_from_extname(sent, &sent_ns, userid);
+    free(sent);
+
+    if (mboxlist_lookup(mbname_intname(mbname), NULL, NULL)) {
+        mbname_free(&mbname);
+    }
+    return mbname;
+}
+
+EXPORTED bool mboxname_is_stored_unnormalized(const char *extname,
+                                              const struct namespace *ns,
+                                              const char *userid)
+{
+    mbname_t *mbname = mbname_from_stored_utf8_extname(extname, ns, userid);
+    bool is_stored = mbname != NULL;
+    mbname_free(&mbname);
+    return is_stored;
+}
+
 EXPORTED mbname_t *mbname_from_extname(const char *extname,
                                        const struct namespace *ns,
                                        const char *userid)
@@ -670,6 +705,15 @@ EXPORTED mbname_t *mbname_from_extname(const char *extname,
          * form must find the same mailbox */
         char *nfc = charset_utf8_normalize(extname);
         const char *src = nfc ? nfc : extname;
+
+        if (nfc && strcmp(nfc, extname)) {
+            mbname = mbname_from_stored_utf8_extname(extname, ns, userid);
+            if (mbname) {
+                free(nfc);
+                charset_free(&cs);
+                goto done;
+            }
+        }
 
         /* Encode mailbox name in IMAP UTF-7 */
         freeme = charset_to_imaputf7(src, strlen(src), cs, ENCODING_NONE);
