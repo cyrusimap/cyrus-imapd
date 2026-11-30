@@ -26,13 +26,18 @@ Its documentation can be found at :cyrus-dev:`/`.
     there will generally be **large breaking changes** occurring between
     releases in this series.
 
+.. toctree::
+    :maxdepth: 1
+
+    3.15/index
+
 Series 3.14
 ~~~~~~~~~~~
 
 .. toctree::
     :maxdepth: 1
 
-    3.13/index
+    3.14/index
 
 Supported Versions
 ------------------
@@ -49,7 +54,6 @@ Documentation at :cyrus-3.12:`/`.
     :maxdepth: 1
 
     3.12/index
-    3.11/index
 
 
 Older Versions
@@ -61,6 +65,8 @@ Series 3.x
 .. toctree::
     :maxdepth: 1
 
+    3.13/index
+    3.11/index
     3.10/index
     3.9/index
     3.8/index
