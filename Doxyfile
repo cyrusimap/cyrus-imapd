@@ -40,7 +40,8 @@
   XML_PROGRAMLISTING     = NO
 
   # Emit warnings when a documented function has undocumented parameters.
-  WARN_NO_PARAMDOC       = YES
+  WARN_NO_PARAMDOC       = NO
+  WARN_IF_INCOMPLETE_DOC = NO
 
   # Most of our headers have no Doxygen comments yet, so warning about every
   # undocumented member buries the warnings worth reading.
