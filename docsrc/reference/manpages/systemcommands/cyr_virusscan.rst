@@ -17,7 +17,7 @@ Synopsis
 
 .. parsed-literal::
 
-    **cyr_virusscan** [ **-C** *config-file* ] [ **-s** *imap-search-string* ] [ **-r** [ **-n**] ] [**-v**] [ *mboxpattern1* ... ]
+    **cyr_virusscan** [ **-C** *config-file* ] [ **-I** ] [ **-s** *imap-search-string* ] [ **-r** [ **-n**] ] [**-v**] [ *mboxpattern1* ... ]
 
 Description
 ===========
@@ -61,6 +61,27 @@ Options
 
     |cli-dash-c-text|
 
+
+.. option:: -I, --incremental
+
+    Only consider messages added to each mailbox since the last complete
+    incremental run.  For every mailbox it scans in full, cyr_virusscan
+    records the mailbox's highest modseq in the database given by the
+    *virusscan_db* and *virusscan_db_path* options in :cyrusman:`imapd.conf(5)`; on later runs
+    with **-I**, messages created at or before that modseq are not passed
+    to the scanner, and a mailbox whose highest modseq has not changed is
+    skipped right after it is opened.  A mailbox is only recorded once its
+    scan has completed, so a run that is skipped, late or interrupted does
+    not leave messages unscanned: the next run picks them up.  The first
+    run with **-I** scans everything.  If a mailbox's highest modseq is
+    lower than the recorded one (for example after it was restored), it
+    is scanned in full.  The numbers of skipped mailboxes and messages are
+    reported.
+
+    The record is local to the server: a replica, or a server a mailbox
+    was moved to, scans those messages again on its first incremental run.
+    Run without **-I** to scan everything again, for example after the
+    scanner's signatures were updated.
 
 .. option:: -n, --notify
 
