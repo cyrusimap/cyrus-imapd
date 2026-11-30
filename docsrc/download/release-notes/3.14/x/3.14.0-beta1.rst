@@ -269,6 +269,9 @@ Other
   themselves still redirect as before.
 * A graceful shutdown now waits for any write transaction in progress to
   finish.
+* A tool that writes mailboxes with the sync protocol should send `VERSION 0` in
+  APPLY MAILBOX to get the server's newest mailbox version, as
+  `Cyrus::AccountSync` now does.
 
 Security fixes
 ==============
