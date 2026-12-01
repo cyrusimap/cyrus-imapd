@@ -1,0 +1,107 @@
+#!perl
+use Cassandane::Tiny;
+use Cassandane::Util::Slurp;
+use utf8;
+
+sub test_mboxname_nfd_twins_tool
+    :NoAltNameSpace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+    for my $name ('INBOX.Caf&AOk-', 'INBOX.Twin', 'INBOX.Twin.Kid',
+                  'INBOX.Pass&AOk-', 'INBOX.Th&AOk-', 'INBOX.Inter.Sub')
+    {
+        $talk->_imap_cmd('CREATE', 0, '', $name);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+    $talk->_imap_cmd('APPEND', 0, '', 'INBOX.Twin',
+                     { Literal => "Subject: twin\r\n\r\ntwin\r\n" });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    my $admintalk = $self->{adminstore}->get_client();
+    for my $name ('shared.Th&AOk-', 'shared.Twin') {
+        $admintalk->_imap_cmd('CREATE', 0, '', $name);
+        $self->assert_str_equals('ok',
+                                 $admintalk->get_last_completion_response());
+    }
+
+    xlog $self, "Make NFD twins of INBOX.Café, INBOX.Thé and shared.Thé,"
+              . " the INBOX.Thé one only an intermediate, and NFD Passé";
+    $self->rename_mailboxes(
+        'user.cassandane.Twin'      => 'user.cassandane.Cafe&AwE-',
+        'user.cassandane.Inter'     => 'user.cassandane.The&AwE-',
+        'shared.Twin'               => 'shared.The&AwE-',
+        'user.cassandane.Pass&AOk-' => 'user.cassandane.Passe&AwE-',
+    );
+    $self->{instance}->edit_mailboxes_db(sub ($name, $line) {
+        return if $name ne 'user.cassandane.The&AwE-';
+        $line =~ s/"mbtype": "e"/"mbtype": "ei"/ or die "no mbtype in $line";
+        return $line;
+    });
+
+    $talk = $self->{store}->get_client();
+    for my $name ('INBOX.Caf&AOk-', 'INBOX.Cafe&AwE-', 'INBOX.Cafe&AwE-.Kid') {
+        $talk->_imap_cmd('SUBSCRIBE', 0, '', $name);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+
+    my $imap = $self->{instance}->get_service('imap');
+    my $basedir = $self->{instance}->get_basedir();
+    my sub nfdtwins (@args) {
+        my $out = "$basedir/nfdtwins.out";
+        $self->{instance}->run_command(
+            { perl_xs => 1, redirects => { stdout => $out } },
+            $self->{instance}->_find_binary('nfdtwins'),
+            '-u', 'admin', '-w', 'pass', '-p', $imap->port,
+            @args, $imap->host);
+        return [ sort split /\n/, decode_utf8(slurp_file($out)) ];
+    }
+
+    my sub mailboxes {
+        $self->{store}->disconnect();
+        $talk = $self->{store}->get_client();
+        my $admintalk = $self->{adminstore}->get_client();
+        return [ sort map { $_->[2] } @{$talk->list('', 'INBOX.*')},
+                                      @{$admintalk->list('', 'shared.*')} ];
+    }
+    my $before = mailboxes();
+
+    xlog $self, "--dry-run lists the renames without making them";
+    $self->assert_cmp_deeply(
+        [ "would rename shared.The\x{301} -> shared.Th\x{e9} (2)",
+          "would rename user.cassandane.Cafe\x{301} -> user.cassandane.Caf\x{e9} (2)",
+          "would rename user.cassandane.The\x{301} -> user.cassandane.Th\x{e9} (2)" ],
+        nfdtwins('--dry-run'));
+    $self->assert_cmp_deeply($before, mailboxes());
+
+    xlog $self, "nfdtwins renames each NFD twin, and nothing else";
+    $self->assert_cmp_deeply(
+        [ "renamed shared.The\x{301} -> shared.Th\x{e9} (2)",
+          "renamed user.cassandane.Cafe\x{301} -> user.cassandane.Caf\x{e9} (2)",
+          "renamed user.cassandane.The\x{301} -> user.cassandane.Th\x{e9} (2)" ],
+        nfdtwins());
+    $self->assert_cmp_deeply(
+        [ "INBOX.Caf\x{e9}", "INBOX.Caf\x{e9} (2)", "INBOX.Caf\x{e9} (2).Kid",
+          "INBOX.Passe\x{301}",
+          "INBOX.Th\x{e9}", "INBOX.Th\x{e9} (2)", "INBOX.Th\x{e9} (2).Sub",
+          "shared.Th\x{e9}", "shared.Th\x{e9} (2)" ],
+        mailboxes());
+
+    xlog $self, "The renamed twin kept its messages and its subscriptions";
+    my %status;
+    $talk->_imap_cmd('STATUS', 0,
+                     { status => sub ($, $data) { %status = @{$data->[1]} } },
+                     'INBOX.Caf&AOk- (2)', ['messages']);
+    $self->assert_num_equals(1, $status{MESSAGES});
+
+    my @lsub;
+    $talk->_imap_cmd('LSUB', 0,
+                     { lsub => sub ($, $data) { push @lsub, $data->[2] } },
+                     '', 'INBOX.*');
+    $self->assert_cmp_deeply(
+        ['INBOX.Caf&AOk-', 'INBOX.Caf&AOk- (2)', 'INBOX.Caf&AOk- (2).Kid'],
+        [ sort @lsub ]);
+
+    xlog $self, "A second run finds no twins";
+    $self->assert_cmp_deeply([], nfdtwins());
+}

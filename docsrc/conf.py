@@ -197,6 +197,7 @@ html_context = {
     "githubexclude": [
         "reference/manpages/usercommands/sieveshell",
         "reference/manpages/systemcommands/cyradm",
+        "reference/manpages/systemcommands/nfdtwins",
         "reference/manpages/configs/imapd.conf",
     ],
 }

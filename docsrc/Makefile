@@ -122,6 +122,8 @@ init: doxygen cassandane-api c-api ../lib/imapoptions ../perl/imap/IMAP/Shell.pm
 	$(PERL2RST) cyradm < ../perl/imap/IMAP/Shell.pm > $(SOURCEDIR)/reference/manpages/usercommands/cyradm.rst
 	@echo "Creating reference/manpages/usercommands/sieveshell.rst"
 	$(PERL2RST) sieveshell < ../perl/sieve/scripts/sieveshell.pl > $(SOURCEDIR)/reference/manpages/usercommands/sieveshell.rst
+	@echo "Creating reference/manpages/systemcommands/nfdtwins.rst"
+	$(PERL2RST) nfdtwins < ../perl/imap/nfdtwins.pl > $(SOURCEDIR)/reference/manpages/systemcommands/nfdtwins.rst
 	@echo "Creating reference/manpages/configs/imapd.conf.rst"
 	../tools/imapoptions.pl manrst ../lib/imapoptions > $(SOURCEDIR)/reference/manpages/configs/imapd.conf.rst
 
