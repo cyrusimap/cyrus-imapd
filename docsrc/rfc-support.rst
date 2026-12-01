@@ -670,7 +670,7 @@ The following is an inventory of RFCs supported by Cyrus IMAP.
 
 :rfc:`6855`
 
-    IMAP Support for UTF-8
+    IMAP Support for UTF-8, obsoleted by :rfc:`9755`.
 
     .. NOTE::
 
@@ -950,6 +950,23 @@ The following is an inventory of RFCs supported by Cyrus IMAP.
 :rfc:`9698`
 
     The JMAPACCESS Extension for IMAP
+
+:rfc:`9755`
+
+    IMAP Support for UTF-8
+
+    A mailbox name finds the mailbox in any Unicode normalization form, in
+    IMAP UTF-7 as well as UTF-8, and a new mailbox gets an NFC name.  A
+    client that has enabled UTF8=ACCEPT or IMAP4rev2 gets every name in
+    NFC.  A mailbox that an older client created with a name that isn't NFC
+    keeps it, and a client that hasn't enabled UTF-8 still sees it as
+    stored.  :cyrusman:`nfdtwins(8)` renames such a mailbox when a sibling
+    has the NFC form of its name.
+
+    .. NOTE::
+
+        This extension will only be advertised and supported
+        if both 'reject8bit' and 'munge8bit' are disabled.
 
 :rfc:`9610`
 
