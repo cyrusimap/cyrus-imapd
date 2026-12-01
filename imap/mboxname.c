@@ -767,9 +767,10 @@ EXPORTED char *mboxname_normalize_external(const char *extname,
     return normalized;
 }
 
-EXPORTED mbname_t *mbname_from_extname(const char *extname,
-                                       const struct namespace *ns,
-                                       const char *userid)
+static mbname_t *mbname_from_extname_full(const char *extname,
+                                          const struct namespace *ns,
+                                          const char *userid,
+                                          bool normalize)
 {
     mbname_t *mbname = NULL, *userparts = NULL;
     char *freeme = NULL;
@@ -987,7 +988,7 @@ EXPORTED mbname_t *mbname_from_extname(const char *extname,
 
  done:
     /* not for a specialuse name, which comes from an existing mailbox */
-    if (mbname && mbname->extname) {
+    if (normalize && mbname && mbname->extname) {
         mbname_normalize_boxes(mbname);
     }
 
@@ -1093,6 +1094,23 @@ EXPORTED char *mboxname_to_userid(const char *intname)
 {
     mbname_t *mbname = mbname_from_intname(intname);
     char *res = xstrdupnull(mbname_userid(mbname));
+    mbname_free(&mbname);
+    return res;
+}
+
+EXPORTED mbname_t *mbname_from_extname(const char *extname,
+                                       const struct namespace *ns,
+                                       const char *userid)
+{
+    return mbname_from_extname_full(extname, ns, userid, true);
+}
+
+EXPORTED char *mboxname_from_external_exact(const char *extname,
+                                            const struct namespace *ns,
+                                            const char *userid)
+{
+    mbname_t *mbname = mbname_from_extname_full(extname, ns, userid, false);
+    char *res = xstrdupnull(mbname_intname(mbname));
     mbname_free(&mbname);
     return res;
 }

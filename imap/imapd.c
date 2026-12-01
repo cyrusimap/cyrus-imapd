@@ -9225,6 +9225,22 @@ static void cmd_changesub(char *tag, char *namespace, char *name, int add)
                 r = IMAP_MAILBOX_NOTSUPPORTED;
             }
             else {
+                /* a subscription that outlived its mailbox keeps the
+                 * normalization form it was made in, which is preferred,
+                 * as the name as sent is when looking up a mailbox */
+                if (!add) {
+                    char *exact = mboxname_from_external_exact(name,
+                                                               &imapd_namespace,
+                                                               imapd_userid);
+                    if (exact && !mboxlist_checksub(exact, imapd_userid)) {
+                        free(intname);
+                        intname = exact;
+                    }
+                    else {
+                        free(exact);
+                    }
+                }
+
                 r = mboxlist_changesub(intname, imapd_userid, imapd_authstate, add, force, 1, 0);
             }
             free(intname);

@@ -94,6 +94,19 @@ void mbname_free(mbname_t **mbnamep);
 char *mboxname_from_external(const char *extname, const struct namespace *ns, const char *userid);
 
 /**
+ * The internal name for extname in exactly the normalization form it has.
+ *
+ * mboxname_from_external() resolves extname to the form an existing
+ * mailbox has, or to NFC.  This is for a name that refers to something
+ * other than a mailbox, such as a subscription that outlived its mailbox.
+ *
+ * @return the name, to be freed by the caller
+ */
+char *mboxname_from_external_exact(const char *extname,
+                                   const struct namespace *ns,
+                                   const char *userid);
+
+/**
  * The external name of the mailbox that extname finds, if it differs
  * from extname only in the normalization form of a box.
  *
