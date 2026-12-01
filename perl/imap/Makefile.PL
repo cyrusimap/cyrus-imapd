@@ -19,15 +19,15 @@ WriteMakefile(
     'macro'     => {
         'IMCLIENT_LIBS' => '',  # hack
     },
-    'clean'     => {'FILES' => 'libcyrperl.a cyradm'},
+    'clean'     => {'FILES' => 'libcyrperl.a cyradm nfdtwins'},
     'LD'        => $Config{ld} . " $build->{GCOV_LDFLAGS}",
     'OBJECT'    => 'IMAP.o',
     'MYEXTLIB'  => "$build->{top_builddir}/perl/.libs/libcyrus.a $build->{top_builddir}/perl/.libs/libcyrus_min.a",
     'LIBS'      => [ "$LIB_SASL $build->{SSL_LIBS} $build->{LIB_UUID} $build->{LIB_REGEX} $build->{ZLIB} $build->{ICU_LIBS} $build->{GCOV_LIBS}"],
     'DEFINE'    => '-DPERL_POLLUTE',    # e.g., '-DHAVE_SOMETHING'
     'INC'       => "-I$build->{top_srcdir} -I$build->{top_srcdir}/com_err/et $build->{SASLFLAGS} $build->{SSL_CFLAGS} $build->{GCOV_CFLAGS} -I$build->{top_srcdir}/perl/imap",
-    'EXE_FILES' => [cyradm],
-    'MAN1PODS' => {}, # cyradm pod is generated elsewhere
+    'EXE_FILES' => [cyradm, nfdtwins],
+    'MAN1PODS' => {}, # cyradm and nfdtwins pod is generated elsewhere
 );
 
 package MY; # so that "SUPER" works right
@@ -109,6 +109,9 @@ sub postamble
 VPATH=$build->{top_srcdir}/perl/imap
 
 cyradm: cyradm.pl
+\t$FIXSEARCHPATH < \$< > \$\@
+
+nfdtwins: nfdtwins.pl
 \t$FIXSEARCHPATH < \$< > \$\@
 
 check:

@@ -1,0 +1,65 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+
+sub test_mailbox_nfd_name ($self)
+{
+    my $jmap = $self->default_user->jmap;
+
+    my $res = $jmap->request([
+        [ 'Mailbox/set', {
+            create => {
+                cafe  => { name => "Caf\x{e9}", parentId => undef },
+                other => { name => 'Other', parentId => undef },
+            },
+        } ],
+    ]);
+    my $set = $res->single_sentence('Mailbox/set')->as_set;
+    $set->assert_no_errors;
+    my $cafeId = "" . $set->created_id('cafe');
+    my $otherId = "" . $set->created_id('other');
+
+    xlog $self, "Store Café as NFD, as older IMAP clients created it";
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+    );
+
+    xlog $self, "Mailbox/get names it in NFC";
+    $res = $jmap->request([
+        [ 'Mailbox/get', { ids => [ $cafeId ], properties => [ 'name' ] } ],
+    ]);
+    $self->assert_str_equals("Caf\x{e9}",
+        $res->single_sentence('Mailbox/get')->arguments->{list}[0]{name});
+
+    xlog $self, "Creating Café in either form finds the NFD mailbox";
+    $res = $jmap->request([
+        [ 'Mailbox/set', {
+            create => {
+                nfc => { name => "Caf\x{e9}", parentId => undef },
+                nfd => { name => "Cafe\x{301}", parentId => undef },
+            },
+        } ],
+    ]);
+    $self->assert_cmp_deeply(
+        { nfc => superhashof({ type => 'alreadyExists' }),
+          nfd => superhashof({ type => 'alreadyExists' }) },
+        $res->single_sentence('Mailbox/set')->as_set->create_errors);
+
+    xlog $self, "Renaming another mailbox to Café finds the NFD mailbox";
+    $res = $jmap->request([
+        [ 'Mailbox/set', {
+            update => { $otherId => { name => "Caf\x{e9}" } },
+        } ],
+    ]);
+    $self->assert_cmp_deeply(
+        { $otherId => superhashof({ type => 'alreadyExists' }) },
+        $res->single_sentence('Mailbox/set')->as_set->update_errors);
+
+    xlog $self, "Setting the NFD mailbox's own name is no conflict";
+    $res = $jmap->request([
+        [ 'Mailbox/set', {
+            update => { $cafeId => { name => "Caf\x{e9}" } },
+        } ],
+    ]);
+    $res->single_sentence('Mailbox/set')->as_set->assert_no_errors;
+}

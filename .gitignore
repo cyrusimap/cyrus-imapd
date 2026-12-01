@@ -75,6 +75,7 @@ docsrc/build/
 docsrc/developer/cassandane-api/
 docsrc/developer/c-api/
 docsrc/reference/manpages/configs/imapd.conf.rst
+docsrc/reference/manpages/systemcommands/nfdtwins.rst
 docsrc/reference/manpages/usercommands/cyradm.rst
 docsrc/reference/manpages/usercommands/sieveshell.rst
 imap/arbitron
@@ -195,6 +196,7 @@ perl/imap/MYMETA.yml
 perl/imap/MANIFEST
 perl/imap/blib/
 perl/imap/cyradm
+perl/imap/nfdtwins
 perl/imap/pm_to_blib
 perl/sieve/managesieve/Cyrus-SIEVE-managesieve-*/
 perl/sieve/managesieve/Makefile.old

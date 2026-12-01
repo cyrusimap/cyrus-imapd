@@ -1,0 +1,19 @@
+#!perl
+use Cassandane::Tiny;
+
+sub test_mboxname_utf7_invalid
+    :NoAltNameSpace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+
+    xlog $self, "Malformed or non-canonical IMAP UTF-7 is rejected, not rewritten";
+    # unterminated shift sequence, and an encoded ASCII 'a'
+    for my $name ('INBOX.Caf&AOk', 'INBOX.&AGE-') {
+        $talk->_imap_cmd('CREATE', 0, '', $name);
+        $self->assert_str_equals('no', $talk->get_last_completion_response());
+    }
+
+    my @names = map { $_->[2] } @{$talk->list('', 'INBOX.*')};
+    $self->assert_cmp_deeply([], \@names);
+}

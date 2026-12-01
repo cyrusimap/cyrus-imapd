@@ -1,0 +1,44 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+sub test_mboxname_nfd_rename_target
+    :NoAltNameSpace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+    for my $name ('INBOX.Caf&AOk-', 'INBOX.Foo', 'INBOX.Bar') {
+        $talk->_imap_cmd('CREATE', 0, '', $name);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+    );
+
+    $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+
+    xlog $self, "RENAME to a new NFD name gives it an NFC name";
+    $talk->_imap_cmd('RENAME', 0, '', 'INBOX.Foo',
+                     { Quote => encode_utf8("INBOX.Pe\x{300}re") });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    xlog $self, "RENAME to a child of an NFD mailbox keeps the parent";
+    $talk->_imap_cmd('RENAME', 0, '', 'INBOX.Bar',
+                     { Quote => encode_utf8("INBOX.Caf\x{e9}.Bar") });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    xlog $self, "RENAME to the NFC form of an NFD mailbox finds it";
+    $talk->_imap_cmd('RENAME', 0, '', { Quote => encode_utf8("INBOX.P\x{e8}re") },
+                     { Quote => encode_utf8("INBOX.Caf\x{e9}") });
+    $self->assert_str_equals('no', $talk->get_last_completion_response());
+
+    $self->{store}->disconnect();
+    $talk = $self->{store}->get_client();
+    my @names = sort map { $_->[2] } @{$talk->list('', 'INBOX.*')};
+    $self->assert_cmp_deeply(
+        ["INBOX.Cafe\x{301}", "INBOX.Cafe\x{301}.Bar", "INBOX.P\x{e8}re"],
+        \@names);
+}

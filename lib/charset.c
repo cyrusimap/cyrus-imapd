@@ -3009,7 +3009,8 @@ EXPORTED char *charset_utf8_to_searchform(const char *s, int flags)
     return ret;
 }
 
-static char *utf8_normalize(const char *src, bool compat)
+static char *utf8_normalize(const char *src,
+                            const UNormalizer2 *(*getnorm)(UErrorCode *) )
 {
     int32_t srclen = strlen(src);
     UChar *uni = NULL;
@@ -3045,10 +3046,9 @@ static char *utf8_normalize(const char *src, bool compat)
         goto done;
     }
 
-    /* Normalize the UChars to NFC or NFKC */
+    /* Normalize the UChars */
     err = U_ZERO_ERROR;
-    const UNormalizer2 *norm =
-        compat ? unorm2_getNFKCInstance(&err) : unorm2_getNFCInstance(&err);
+    const UNormalizer2 *norm = getnorm(&err);
     if (!norm || U_FAILURE(err)) {
         goto done;
     }
@@ -3099,12 +3099,17 @@ done:
 
 EXPORTED char *charset_utf8_normalize(const char *src)
 {
-    return utf8_normalize(src, false);
+    return utf8_normalize(src, unorm2_getNFCInstance);
 }
 
 EXPORTED char *charset_utf8_normalize_nfkc(const char *src)
 {
-    return utf8_normalize(src, true);
+    return utf8_normalize(src, unorm2_getNFKCInstance);
+}
+
+EXPORTED char *charset_utf8_normalize_nfd(const char *src)
+{
+    return utf8_normalize(src, unorm2_getNFDInstance);
 }
 
 EXPORTED int charset_to_utf8(struct buf *dst, const char *src, size_t len, charset_t charset, int encoding)

@@ -1,0 +1,38 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+sub test_mboxname_nfd_deleted
+    :NoAltNameSpace :DelayedDelete
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('CREATE', 0, '', 'INBOX.Caf&AOk-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+    );
+
+    xlog $self, "DELETE by the NFC name deletes the NFD mailbox";
+    $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+    $talk->_imap_cmd('DELETE', 0, '', { Quote => encode_utf8("INBOX.Caf\x{e9}") });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    xlog $self, "An admin finds the deleted mailbox by its name as stored";
+    my $admintalk = $self->{adminstore}->get_client();
+    $admintalk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+    my @deleted;
+    $admintalk->_imap_cmd('LIST', 0,
+                          { list => sub ($, $data) { push @deleted, $data->[2] } },
+                          '', 'DELETED.user.cassandane.*');
+    $self->assert_num_equals(1, scalar @deleted);
+    $self->assert_matches(qr/^\QDELETED.user.cassandane.Cafe\E\x{cc}\x{81}\./,
+                          $deleted[0]);
+
+    $admintalk->_imap_cmd('RENAME', 0, '', { Quote => $deleted[0] },
+                          'user.cassandane.Restored');
+    $self->assert_str_equals('ok', $admintalk->get_last_completion_response());
+}

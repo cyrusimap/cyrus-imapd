@@ -1651,6 +1651,32 @@ static void test_utf8_normalize_nfkc(void)
     CU_ASSERT_PTR_NULL(charset_utf8_normalize_nfkc("\xFF"));
 }
 
+static void test_utf8_normalize_nfd(void)
+{
+#define TESTCASE(in, want) \
+    { \
+        char *s = charset_utf8_normalize_nfd(in); \
+        CU_ASSERT_PTR_NOT_NULL(s); \
+        CU_ASSERT_STRING_EQUAL(s, want); \
+        free(s); \
+    }
+
+    TESTCASE("Hello, World", "Hello, World");
+
+    /* U+00E8 to e U+0300 */
+    TESTCASE("P\xC3\xA8re", "Pe\xCC\x80re");
+
+    /* already NFD */
+    TESTCASE("Pe\xCC\x80re", "Pe\xCC\x80re");
+
+    /* ANGSTROM SIGN (U+212B) to A U+030A */
+    TESTCASE("\xE2\x84\xAB", "A\xCC\x8A");
+
+#undef TESTCASE
+
+    CU_ASSERT_PTR_NULL(charset_utf8_normalize_nfd("\xFF"));
+}
+
 static void test_count_validutf8(void)
 {
     /* These tests are specific for the charset implementation in Cyrus.

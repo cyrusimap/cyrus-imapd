@@ -4,8 +4,21 @@ Fixes for UTF8=ACCEPT and IMAP4rev2 mailbox names.  imapd no longer
 crashes on a mailbox name that isn't UTF-8, and rejects malformed UTF-8 in
 quoted strings and atoms with BAD (RFC 9755).  Every command now finds a
 mailbox by any Unicode normalization form of its name, not just CREATE,
-SELECT, DELETE and RENAME.  New mailbox names may no longer contain C1
-control characters, U+2028, U+2029 or unpaired surrogates.
+SELECT, DELETE and RENAME, and clients that haven't enabled UTF-8 get the
+same.  This includes a mailbox that an older client created with a name
+that isn't NFC, which LIST and LSUB patterns now also match in either
+form.  A client that has enabled UTF8=ACCEPT or IMAP4rev2, and JMAP, now
+get every mailbox name in NFC.  A new mailbox always gets an NFC
+name.  New mailbox names
+may no longer contain C1 control characters, U+2028, U+2029 or unpaired
+surrogates.
+
+SETMETADATA now takes a mailbox name, as RFC 5464 specifies, not a
+pattern: "*" and "%" in it no longer match other mailboxes.
+
+The new nfdtwins(8) tool renames mailboxes whose names differ from a
+sibling's only in normalization form, as an older client and a newer one
+could create between them.
 
 SEARCH FROM, TO, CC and BCC with a domain in Unicode now also find
 addresses whose domain is written as A-labels ("xn--"), as Xapian-indexed
@@ -15,7 +28,7 @@ client that has enabled UTF8=ACCEPT or IMAP4rev2.
 
 Documentation:
 
-None.
+nfdtwins(8) is new.
 
 
 Config changes:
@@ -25,10 +38,20 @@ None.
 
 Upgrade instructions:
 
-None.  Existing mailboxes whose names contain the newly forbidden
-characters keep working, and still replicate.
+Existing mailboxes whose names contain the newly forbidden characters
+keep working, and still replicate.
+
+An account can have two mailboxes under the same parent whose names
+differ only in normalization form: one created by an older client, the
+other by a client that sent the NFC form of the name.  They look
+identical, and UTF-8 IMAP clients and JMAP get the same name for both,
+which reaches only the NFC one.  Run "nfdtwins --dry-run" to list them,
+and nfdtwins to rename all but the NFC one of each.
+
+A client that has enabled UTF8=ACCEPT or IMAP4rev2 sees a mailbox whose
+name isn't NFC renamed to its NFC name once.
 
 
 GitHub issue:
 
-None.
+#6742

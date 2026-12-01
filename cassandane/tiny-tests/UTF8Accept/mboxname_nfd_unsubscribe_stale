@@ -1,0 +1,59 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+sub test_mboxname_nfd_unsubscribe_stale
+    :NoAltNameSpace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+    for my $name ('INBOX.Caf&AOk-', 'INBOX.Pass&AOk-') {
+        $talk->_imap_cmd('CREATE', 0, '', $name);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-'  => 'user.cassandane.Cafe&AwE-',
+        'user.cassandane.Pass&AOk-' => 'user.cassandane.Passe&AwE-',
+    );
+
+    $talk = $self->{store}->get_client();
+    for my $name ('INBOX.Cafe&AwE-', 'INBOX.Passe&AwE-') {
+        $talk->_imap_cmd('SUBSCRIBE', 0, '', $name);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+
+    xlog $self, "Move the mailboxes away, leaving their NFD subscriptions";
+    $self->rename_mailboxes(
+        'user.cassandane.Cafe&AwE-'  => 'user.cassandane.Moved1',
+        'user.cassandane.Passe&AwE-' => 'user.cassandane.Moved2',
+    );
+
+    my sub subscribed {
+        my @names;
+        $talk->_imap_cmd('LIST', 0,
+                         { list => sub ($, $data) { push @names, $data->[2] } },
+                         ['SUBSCRIBED'], '', 'INBOX.*');
+        return [ sort @names ];
+    }
+    $self->assert_cmp_deeply(['INBOX.Cafe&AwE-', 'INBOX.Passe&AwE-'],
+                             subscribed());
+
+    xlog $self, "A subscribed NFC mailbox of the same name keeps its subscription";
+    for my $cmd ('CREATE', 'SUBSCRIBE') {
+        $talk->_imap_cmd($cmd, 0, '', 'INBOX.Caf&AOk-');
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+
+    xlog $self, "UNSUBSCRIBE by the name LIST shows removes each one";
+    $talk->_imap_cmd('UNSUBSCRIBE', 0, '', 'INBOX.Cafe&AwE-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $talk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+    $talk->_imap_cmd('UNSUBSCRIBE', 0, '',
+                     { Quote => encode_utf8("INBOX.Passe\x{301}") });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $self->assert_cmp_deeply([encode_utf8("INBOX.Caf\x{e9}")], subscribed());
+}

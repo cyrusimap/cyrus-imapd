@@ -47,6 +47,7 @@
 #include "mboxname.h"
 #include "mupdate-client.h"
 
+#include "charset.h"
 #include "mboxlist.h"
 #include "quota.h"
 #include "sync_log.h"
@@ -4993,6 +4994,73 @@ static int mboxlist_find_category(struct find_rock *rock, const char *prefix, si
  */
 /* Find all mailboxes that match 'pattern'. */
 
+/* Add pattern to forms, along with its NFC and NFD forms, so that the
+ * globs, which match bytes, find a mailbox stored in either form.
+ * A pattern that isn't valid UTF-8 or modified UTF-7 is added as is. */
+static void add_pattern_forms(strarray_t *forms,
+                              const char *pattern,
+                              const struct namespace *ns)
+{
+    strarray_add(forms, pattern);
+
+    if (ns->isutf8) {
+        const char *p;
+        for (p = pattern; *p && isascii(*p); p++) {}
+        if (!*p) {
+            return;
+        }
+
+        char *nfc = charset_utf8_normalize(pattern);
+        char *nfd = charset_utf8_normalize_nfd(pattern);
+        if (nfc) {
+            strarray_add(forms, nfc);
+        }
+        if (nfd) {
+            strarray_add(forms, nfd);
+        }
+        free(nfc);
+        free(nfd);
+        return;
+    }
+
+    if (!strchr(pattern, '&')) {
+        return;
+    }
+
+    charset_t utf7 = charset_lookupname("imap-utf-7");
+    charset_t utf8 = charset_lookupname("utf-8");
+    char *decoded =
+        charset_to_utf8cstr(pattern, strlen(pattern), utf7, ENCODING_NONE);
+    char *roundtrip =
+        decoded
+            ? charset_to_imaputf7(decoded, strlen(decoded), utf8, ENCODING_NONE)
+            : NULL;
+
+    if (roundtrip && !strcmp(roundtrip, pattern)) {
+        char *norm[] = { charset_utf8_normalize(decoded),
+                         charset_utf8_normalize_nfd(decoded) };
+        for (size_t i = 0; i < 2; i++) {
+            if (!norm[i]) {
+                continue;
+            }
+            char *form = charset_to_imaputf7(norm[i],
+                                             strlen(norm[i]),
+                                             utf8,
+                                             ENCODING_NONE);
+            if (form) {
+                strarray_add(forms, form);
+            }
+            free(form);
+            free(norm[i]);
+        }
+    }
+
+    free(decoded);
+    free(roundtrip);
+    charset_free(&utf7);
+    charset_free(&utf8);
+}
+
 static int mboxlist_do_find(struct find_rock *rock, const strarray_t *patterns)
 {
     const char *userid = rock->userid;
@@ -5013,10 +5081,15 @@ static int mboxlist_do_find(struct find_rock *rock, const strarray_t *patterns)
 
     if (patterns->count < 1) return 0; /* nothing to do */
 
+    strarray_t forms = STRARRAY_INITIALIZER;
     for (i = 0; i < patterns->count; i++) {
-        glob *g = glob_init(strarray_nth(patterns, i), rock->namespace->hier_sep);
+        add_pattern_forms(&forms, strarray_nth(patterns, i), rock->namespace);
+    }
+    for (i = 0; i < forms.count; i++) {
+        glob *g = glob_init(strarray_nth(&forms, i), rock->namespace->hier_sep);
         ptrarray_append(&rock->globs, g);
     }
+    strarray_fini(&forms);
 
     if (config_virtdomains && userid && (p = strchr(userid, '@'))) {
         userlen = p - userid;

@@ -1,0 +1,62 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+sub test_mboxname_nfd_hierarchy
+    :NoAltNameSpace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+    for my $name ('INBOX.Caf&AOk-.P&AOg-re', 'INBOX.Th&AOk-.Sub',
+                  'INBOX.Caf&AOk- P&AOg-re')
+    {
+        $talk->_imap_cmd('CREATE', 0, '', $name);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+
+    xlog $self, "Store the parents as NFD, and one name in mixed forms";
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+        'user.cassandane.Th&AOk-'  => 'user.cassandane.The&AwE-',
+        'user.cassandane.Caf&AOk- P&AOg-re'
+            => 'user.cassandane.Caf&AOk- Pe&AwA-re',
+    );
+
+    xlog $self, "Make INBOX.Thé an intermediate";
+    $self->{instance}->edit_mailboxes_db(sub ($name, $line) {
+        return if $name ne 'user.cassandane.The&AwE-';
+        $line =~ s/"mbtype": "e"/"mbtype": "ei"/ or die "no mbtype in $line";
+        return $line;
+    });
+
+    $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+
+    xlog $self, "A child stored as NFC under an NFD parent, by any form of each";
+    for my $cafe ("Caf\x{e9}", "Cafe\x{301}") {
+        for my $pere ("P\x{e8}re", "Pe\x{300}re") {
+            $talk->_imap_cmd('STATUS', 0, 'status',
+                             { Quote => encode_utf8("INBOX.$cafe.$pere") },
+                             ['messages']);
+            $self->assert_str_equals('ok',
+                                     $talk->get_last_completion_response());
+        }
+    }
+
+    xlog $self, "CREATE by an NFC name goes under an NFD intermediate";
+    $talk->_imap_cmd('CREATE', 0, '', { Quote => encode_utf8("INBOX.Th\x{e9}.New") });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    xlog $self, "A name stored in mixed forms is found as stored";
+    $talk->_imap_cmd('STATUS', 0, 'status',
+                     { Quote => encode_utf8("INBOX.Caf\x{e9} Pe\x{300}re") },
+                     ['messages']);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $self->{store}->disconnect();
+    $talk = $self->{store}->get_client();
+    my @names = sort map { $_->[2] } @{$talk->list('', 'INBOX.The*.%')};
+    $self->assert_cmp_deeply(
+        ["INBOX.The\x{301}.New", "INBOX.The\x{301}.Sub"], \@names);
+}

@@ -318,6 +318,14 @@ static char *_mbox_get_name(const char *account_id __attribute__((unused)),
             extname = decoded;
         }
         charset_free(&cs);
+
+        /* RFC 8621 wants Net-Unicode names, but a mailbox created over
+         * IMAP UTF-7 by an older client can have a name that isn't NFC */
+        char *nfc = charset_utf8_normalize(extname);
+        if (nfc) {
+            free(extname);
+            extname = nfc;
+        }
     } else {
         extname = xstrdup("Inbox");
     }
@@ -1834,6 +1842,33 @@ done:
     return mboxname;
 }
 
+/* Look up the mailbox mboxname, which _mbox_newname() made from the NFC
+ * name, or else a sibling other than self named in NFD, as older clients
+ * created them over IMAP UTF-7. */
+static int _mbox_lookup_newname(const char *mboxname,
+                                const char *name,
+                                const char *parentname,
+                                int is_toplevel,
+                                const char *self)
+{
+    int r = jmap_mboxlist_lookup(mboxname, NULL, NULL);
+    if (r != IMAP_MAILBOX_NONEXISTENT) {
+        return r;
+    }
+
+    char *nfd = charset_utf8_normalize_nfd(name);
+    if (nfd && strcmp(nfd, name)) {
+        char *nfdname = _mbox_newname(nfd, parentname, is_toplevel);
+        if (nfdname && strcmpsafe(nfdname, self)) {
+            r = jmap_mboxlist_lookup(nfdname, NULL, NULL);
+        }
+        free(nfdname);
+    }
+    free(nfd);
+
+    return r;
+}
+
 static int _mbox_name_roundtrips(const char *name, const char *accountid)
 {
     charset_t utf8 = charset_lookupname("utf-8");
@@ -2398,7 +2433,11 @@ static void _mbox_create(jmap_req_t *req, struct mboxset_args *args,
     }
 
     /* Check if a mailbox with this name exists */
-    r = jmap_mboxlist_lookup(mboxname, NULL, NULL);
+    r = _mbox_lookup_newname(mboxname,
+                             args->name,
+                             mbparent->name,
+                             args->is_toplevel,
+                             NULL);
     if (r == 0) {
         if (mode == _MBOXSET_SKIP) {
             result->skipped = 1;
@@ -2839,7 +2878,11 @@ static void _mbox_update(jmap_req_t *req, struct mboxset_args *args,
                 goto done;
             }
 
-            r = jmap_mboxlist_lookup(newmboxname, NULL, NULL);
+            r = _mbox_lookup_newname(newmboxname,
+                                     name,
+                                     parentname,
+                                     is_toplevel,
+                                     oldmboxname);
             if (r == 0) {
                 if (mode == _MBOXSET_SKIP) {
                     result->skipped = 1;

@@ -1,0 +1,63 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+sub test_mboxname_nfd_twins
+    :NoAltNameSpace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+    for my $name ('INBOX.Caf&AOk-', 'INBOX.Twin') {
+        $talk->_imap_cmd('CREATE', 0, '', $name);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+    $self->{store}->set_folder('INBOX.Twin');
+    $self->make_message("twin") or die;
+
+    xlog $self, "Give the account an NFC and an NFD mailbox of the same name";
+    $self->rename_mailboxes(
+        'user.cassandane.Twin' => 'user.cassandane.Cafe&AwE-',
+    );
+
+    my sub messages_in ($talk, $name) {
+        my %status;
+        my %handlers = (status => sub ($, $data) { %status = @{$data->[1]} });
+        $talk->_imap_cmd('STATUS', 0, \%handlers, $name, ['messages']);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+        return $status{MESSAGES};
+    }
+
+    xlog $self, "IMAP UTF-7 names reach each twin by its own form";
+    $talk = $self->{store}->get_client();
+    $self->assert_num_equals(0, messages_in($talk, 'INBOX.Caf&AOk-'));
+    $self->assert_num_equals(1, messages_in($talk, 'INBOX.Cafe&AwE-'));
+
+    xlog $self, "UTF-8 names reach each twin by its own form";
+    $talk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+    my $nfc = { Quote => encode_utf8("INBOX.Caf\x{e9}") };
+    my $nfd = { Quote => encode_utf8("INBOX.Cafe\x{301}") };
+    $self->assert_num_equals(0, messages_in($talk, $nfc));
+    $self->assert_num_equals(1, messages_in($talk, $nfd));
+
+    xlog $self, "SETMETADATA by the NFD name sets only the NFD twin";
+    $talk->_imap_cmd('SETMETADATA', 0, '', $nfd,
+                     ['/private/comment', { Quote => 'nfd' }]);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    for my $twin ([$nfc, undef], [$nfd, 'nfd']) {
+        my @metadata;
+        $talk->_imap_cmd('GETMETADATA', 0,
+                         { metadata => sub ($, $data) { @metadata = @$data } },
+                         $twin->[0], '/private/comment');
+        $self->assert_cmp_deeply([ignore(), ['/private/comment', $twin->[1]]],
+                                 \@metadata);
+    }
+
+    xlog $self, "DELETE by the NFD name deletes only the NFD twin";
+    $talk->_imap_cmd('DELETE', 0, '', $nfd);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->{store}->disconnect();
+    $talk = $self->{store}->get_client();
+    my @names = map { $_->[2] } @{$talk->list('', 'INBOX.*')};
+    $self->assert_cmp_deeply(["INBOX.Caf\x{e9}"], \@names);
+}

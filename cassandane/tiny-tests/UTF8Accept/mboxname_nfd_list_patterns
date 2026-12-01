@@ -1,0 +1,50 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+sub test_mboxname_nfd_list_patterns
+    :NoAltNameSpace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+    for my $name ('INBOX.Caf&AOk-', 'INBOX.Caf&AOk-.Child') {
+        $talk->_imap_cmd('CREATE', 0, '', $name);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+    );
+
+    $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('SUBSCRIBE', 0, '', 'INBOX.Cafe&AwE-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    my sub names ($cmd, @args) {
+        my @names;
+        $talk->_imap_cmd($cmd, 0,
+                         { lc $cmd => sub ($, $data) { push @names, $data->[2] } },
+                         @args);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+        return [ sort @names ];
+    }
+
+    xlog $self, "IMAP UTF-7 patterns in NFC match names stored as NFD";
+    my @nfd = ('INBOX.Cafe&AwE-', 'INBOX.Cafe&AwE-.Child');
+    $self->assert_cmp_deeply(\@nfd, names('LIST', '', 'INBOX.Caf&AOk-*'));
+    $self->assert_cmp_deeply([$nfd[0]], names('LIST', '', 'INBOX.Caf&AOk-'));
+    $self->assert_cmp_deeply([$nfd[1]], names('LIST', '', 'INBOX.Caf&AOk-.%'));
+    $self->assert_cmp_deeply([$nfd[0]], names('LSUB', '', 'INBOX.Caf&AOk-'));
+
+    xlog $self, "UTF-8 patterns in either form list names stored as NFD in NFC";
+    $talk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+    my @nfc_utf8 = map { encode_utf8($_) }
+                   ("INBOX.Caf\x{e9}", "INBOX.Caf\x{e9}.Child");
+    for my $cafe ("Caf\x{e9}", "Cafe\x{301}") {
+        $self->assert_cmp_deeply(\@nfc_utf8,
+            names('LIST', '', { Quote => encode_utf8("INBOX.$cafe*") }));
+        $self->assert_cmp_deeply([$nfc_utf8[1]],
+            names('LIST', '', { Quote => encode_utf8("INBOX.$cafe.%") }));
+    }
+}

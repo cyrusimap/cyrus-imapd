@@ -401,6 +401,7 @@ EXTRA_DIST = \
     perl/imap/Makefile.PL \
     perl/imap/MANIFEST \
     perl/imap/MANIFEST.in \
+    perl/imap/nfdtwins.pl \
     perl/imap/README \
     perl/imap/t/01-imclient.t \
     perl/imap/t/02-admin.t \
@@ -1728,6 +1729,7 @@ dist_man8_MANS = \
     man/mbpath.8 \
     man/mbtool.8 \
     man/mupdate.8 \
+    man/nfdtwins.8 \
     man/notifyd.8 \
     man/pop3d.8 \
     man/pop3proxyd.8 \
@@ -1954,6 +1956,10 @@ docsrc/reference/manpages/usercommands/sieveshell.rst: $(top_srcdir)/perl/sieve/
 	@$(MKDIR_P) $(@D)
 	$(AM_V_GEN)$(PERL) $(top_srcdir)/tools/perl2rst sieveshell < $< > $@.NEW && mv $@.NEW $@
 
+docsrc/reference/manpages/systemcommands/nfdtwins.rst: $(top_srcdir)/perl/imap/nfdtwins.pl
+	@$(MKDIR_P) $(@D)
+	$(AM_V_GEN)$(PERL) $(top_srcdir)/tools/perl2rst nfdtwins < $< > $@.NEW && mv $@.NEW $@
+
 # The generated Cassandane API docs: one reST page per Cassandane module that
 # carries Pod, plus a cross-reference file (so L<...> between them renders as an
 # internal :doc: link rather than a metacpan link) and a listing that
@@ -2066,7 +2072,7 @@ SPHINX_OPTS = -d $(SPHINX_CACHE) -n -q $(SPHINX_FAIL_ON_WARNINGS) -j auto
 ## detect when source directory is not build directory (i.e. VPATH
 ## build), and clone the docsrc tree into the build directory, so
 ## that we have a single "source directory" for sphinx-build to use.
-docsrc/.sphinx-build.stamp: docsrc/reference/manpages/configs/imapd.conf.rst docsrc/reference/manpages/usercommands/cyradm.rst docsrc/reference/manpages/usercommands/sieveshell.rst docsrc/developer/cassandane-api/.stamp docsrc/developer/c-api/.stamp
+docsrc/.sphinx-build.stamp: docsrc/reference/manpages/configs/imapd.conf.rst docsrc/reference/manpages/usercommands/cyradm.rst docsrc/reference/manpages/usercommands/sieveshell.rst docsrc/reference/manpages/systemcommands/nfdtwins.rst docsrc/developer/cassandane-api/.stamp docsrc/developer/c-api/.stamp
 	$(AM_V_GEN)test x"$(top_srcdir)" = x"$(top_builddir)" || \
         (cd $(top_srcdir) && tar cf - --mode=gu+w docsrc doc/examples) | tar xf -
 	@touch $@

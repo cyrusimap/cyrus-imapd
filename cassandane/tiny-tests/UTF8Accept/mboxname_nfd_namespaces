@@ -1,0 +1,58 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+sub test_mboxname_nfd_namespaces
+    :AltNamespace :UnixHierarchySep
+    ($self)
+{
+    $self->{instance}->create_user('other');
+
+    my $admintalk = $self->{adminstore}->get_client();
+    for my $name ('user/cassandane/Caf&AOk-', 'user/other/Caf&AOk-',
+                  'shared/Caf&AOk-')
+    {
+        $admintalk->_imap_cmd('CREATE', 0, '', $name);
+        $self->assert_str_equals('ok',
+                                 $admintalk->get_last_completion_response());
+        $admintalk->_imap_cmd('SETACL', 0, '', $name,
+                              'cassandane', 'lrswipkxtecdan');
+        $self->assert_str_equals('ok',
+                                 $admintalk->get_last_completion_response());
+    }
+
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+        'user.other.Caf&AOk-'      => 'user.other.Cafe&AwE-',
+        'shared.Caf&AOk-'          => 'shared.Cafe&AwE-',
+    );
+
+    my $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+
+    xlog $self, "Personal, other users' and shared mailboxes stored as NFD";
+    for my $prefix ('', 'Other Users/other/',
+                    'Shared Folders/shared/') {
+        for my $cafe ("Caf\x{e9}", "Cafe\x{301}") {
+            $talk->_imap_cmd('STATUS', 0, 'status',
+                             { Quote => encode_utf8("$prefix$cafe") },
+                             ['messages']);
+            $self->assert_str_equals('ok',
+                                     $talk->get_last_completion_response());
+        }
+
+        $talk->_imap_cmd('CREATE', 0, '',
+                         { Quote => encode_utf8("${prefix}Caf\x{e9}/Child") });
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+
+    xlog $self, "Each child went under its NFD parent";
+    my $mboxes = $self->{instance}->read_mailboxes_db();
+    $self->assert_cmp_deeply(
+        superbagof('user.cassandane.Cafe&AwE-.Child',
+                   'user.other.Cafe&AwE-.Child',
+                   'shared.Cafe&AwE-.Child'),
+        [keys %$mboxes]);
+    $self->assert_cmp_deeply([], [grep { /Caf&AOk-/ } keys %$mboxes]);
+}

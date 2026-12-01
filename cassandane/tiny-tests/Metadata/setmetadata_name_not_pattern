@@ -1,0 +1,27 @@
+#!perl
+use Cassandane::Tiny;
+
+# RFC 5464 SETMETADATA takes a mailbox name, not a pattern
+sub test_setmetadata_name_not_pattern
+    :NoAltNameSpace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+    for my $name ('INBOX.foo', 'INBOX.foobar') {
+        $talk->create($name) or die "create $name: $@";
+    }
+
+    $talk->setmetadata('INBOX.foo*', '/private/comment', 'wild');
+    $self->assert_str_equals('no', $talk->get_last_completion_response());
+
+    $talk->setmetadata('INBOX.foo', '/private/comment', 'exact');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    my $res = $talk->getmetadata(['INBOX.foo', 'INBOX.foobar'],
+                                 '/private/comment');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->assert_cmp_deeply(
+        { 'INBOX.foo' => { '/private/comment' => 'exact' },
+          'INBOX.foobar' => { '/private/comment' => undef } },
+        $res);
+}

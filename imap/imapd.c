@@ -551,7 +551,7 @@ static void cmd_compress(char *tag, char *alg);
 static void cmd_getannotation(const char* tag, char *mboxpat);
 static void cmd_getmetadata(const char* tag);
 static void cmd_setannotation(const char* tag, char *mboxpat);
-static void cmd_setmetadata(const char* tag, char *mboxpat);
+static void cmd_setmetadata(const char* tag, char *mboxname);
 static void cmd_xrunannotator(const char *tag, const char *sequence,
                               int usinguid);
 static void cmd_xwarmup(const char *tag);
@@ -4413,25 +4413,18 @@ static int append_catenate(const char *tag, FILE *f, const char *cur_name,
     return r;
 }
 
-static char *normalize_mboxname(char *name, struct listargs *listargs)
+/* IMAP4rev2: LIST the mailbox by the name it is reported as, with OLDNAME,
+ * if that differs from name only in normalization form.  name itself still
+ * finds the mailbox, preferring one stored exactly as sent. */
+static void list_reported_mboxname(const char *name, struct listargs *listargs)
 {
-    char *nfc_name = charset_utf8_normalize(name);
+    char *reported =
+        mboxname_normalize_external(name, &imapd_namespace, imapd_userid);
 
-    /* not UTF-8: leave it for mailbox name validation to reject */
-    if (!nfc_name) return name;
-
-    if (strcmp(nfc_name, name)) {
-        if (listargs) {
-            /* Setup to emit LIST response with OLDNAME */
-            strarray_append(&listargs->pat, nfc_name);
-            listargs->denormalized = name;
-        }
-        return nfc_name;
+    if (reported) {
+        strarray_appendm(&listargs->pat, reported);
+        listargs->denormalized = name;
     }
-
-    free(nfc_name);
-
-    return name;
 }
 
 /* If an APPEND is proxied from another server,
@@ -4462,10 +4455,7 @@ static int cmd_append(char *tag, char *name, const char *cur_name,
     };
 
     if (client_capa & ENABLED_IMAP4REV2) {
-        name = normalize_mboxname(name, &listargs);
-    }
-    else if (client_capa & ENABLED_UTF8_ACCEPT) {
-        name = normalize_mboxname(name, NULL);
+        list_reported_mboxname(name, &listargs);
     }
 
     memset(&appendstate, 0, sizeof(struct appendstate));
@@ -4871,7 +4861,6 @@ cleanup:
     free(intname);
     ptrarray_fini(&stages);
     strarray_fini(&listargs.pat);
-    if (name != origname) free(name);
 
     return r;
 }
@@ -5284,14 +5273,11 @@ static void cmd_select(char *tag, char *cmd, char *name)
     }
 
     if (client_capa & ENABLED_IMAP4REV2) {
-        name = normalize_mboxname(name, &listargs);
-        if (name == origname) {
+        list_reported_mboxname(name, &listargs);
+        if (!listargs.denormalized) {
             /* Always want LIST response even if name was in normal form */
             strarray_append(&listargs.pat, name);
         }
-    }
-    else if (client_capa & ENABLED_UTF8_ACCEPT) {
-        name = normalize_mboxname(name, NULL);
     }
 
     char *intname = NULL;
@@ -5464,7 +5450,6 @@ static void cmd_select(char *tag, char *cmd, char *name)
  done:
     mboxlist_entry_free(&mbentry);
     strarray_fini(&listargs.pat);
-    if (name != origname) free(name);
     free(intname);
     free(idname);
 }
@@ -7389,10 +7374,7 @@ static void cmd_create(char *tag, char *name, struct dlist *extargs, int localon
     }
 
     if (client_capa & ENABLED_IMAP4REV2) {
-        name = normalize_mboxname(name, &listargs);
-    }
-    else if (client_capa & ENABLED_UTF8_ACCEPT) {
-        name = normalize_mboxname(name, NULL);
+        list_reported_mboxname(name, &listargs);
     }
 
     mbname_t *mbname = mbname_from_extname(name, &imapd_namespace, imapd_userid);
@@ -7841,7 +7823,6 @@ done:
     buf_free(&specialuse);
     mbname_free(&mbname);
     strarray_fini(&listargs.pat);
-    if (name != origname) free(name);
 }
 
 /* Callback for use by cmd_delete */
@@ -7886,9 +7867,11 @@ static void cmd_delete(char *tag, char *name, int localonly, int force)
     int delete_user = 0;
     const char *origname = name;
 
-    if (client_capa & (ENABLED_IMAP4REV2 | ENABLED_UTF8_ACCEPT)) {
-        name = normalize_mboxname(name, NULL);
-    }
+    /* IMAP4rev2: the name the mailbox is reported as, for OLDNAME */
+    char *reported =
+        (client_capa & ENABLED_IMAP4REV2)
+            ? mboxname_normalize_external(name, &imapd_namespace, imapd_userid)
+            : NULL;
 
     mbname_t *mbname = mbname_from_extname(name, &imapd_namespace, imapd_userid);
     user_nslock_t *user_nslock = user_nslock_lock_w(mbname_userid(mbname));
@@ -8008,12 +7991,15 @@ static void cmd_delete(char *tag, char *name, int localonly, int force)
         index_release(imapd_index);
         sync_checkpoint(imapd_in);
 
-        if (name != origname && (client_capa & ENABLED_IMAP4REV2)) {
+        if (reported) {
             /* Emit LIST response for name with OLDNAME */
             struct buf objectid = BUF_INITIALIZER;
-            print_listresponse(LIST_CMD_EXTENDED, name, origname,
+            print_listresponse(LIST_CMD_EXTENDED,
+                               reported,
+                               origname,
                                imapd_namespace.hier_sep,
-                               MBOX_ATTRIBUTE_NONEXISTENT, NULL,
+                               MBOX_ATTRIBUTE_NONEXISTENT,
+                               NULL,
                                unsolicited_objectid(mbentry, &objectid));
             buf_free(&objectid);
         }
@@ -8023,9 +8009,9 @@ static void cmd_delete(char *tag, char *name, int localonly, int force)
     }
 
   done:
-    if (name != origname) free(name);
-    mboxlist_entry_free(&mbentry);
-    mbname_free(&mbname);
+      free(reported);
+      mboxlist_entry_free(&mbentry);
+      mbname_free(&mbname);
 }
 
 static void add_renamed_mbox_sharees(hash_table *sharedmboxes_by_username,
@@ -8264,13 +8250,13 @@ static void cmd_rename(char *tag, char *oldname, char *newname, char *location, 
         return;
     }
 
+    /* IMAP4rev2: the name the old mailbox is reported as, for OLDNAME */
+    char *reported_oldname = NULL;
     if (client_capa & ENABLED_IMAP4REV2) {
-        oldname = normalize_mboxname(oldname, NULL);
-        newname = normalize_mboxname(newname, &listargs);
-    }
-    else if (client_capa & ENABLED_UTF8_ACCEPT) {
-        oldname = normalize_mboxname(oldname, NULL);
-        newname = normalize_mboxname(newname, NULL);
+        reported_oldname = mboxname_normalize_external(oldname,
+                                                       &imapd_namespace,
+                                                       imapd_userid);
+        list_reported_mboxname(newname, &listargs);
     }
 
     if (location && strcmp(oldname, newname)) {
@@ -8281,8 +8267,7 @@ static void cmd_rename(char *tag, char *oldname, char *newname, char *location, 
         prot_printf(imapd_out,
                     "%s NO Cross-server or cross-partition move w/rename not supported\r\n",
                     tag);
-        if (oldname != orig_oldname) free(oldname);
-        if (newname != orig_newname) free(newname);
+        free(reported_oldname);
         strarray_fini(&listargs.pat);
         return;
     }
@@ -8729,12 +8714,15 @@ respond:
         if (client_capa & ENABLED_IMAP4REV2) {
             if (client_capa & ENABLED_OBJECTIDPLUS)
                 listargs.ret |= LIST_RET_OBJECTID;
-            if (oldname != orig_oldname) {
+            if (reported_oldname) {
                 /* Emit LIST response for oldname with OLDNAME */
                 struct buf objectid = BUF_INITIALIZER;
-                print_listresponse(listargs.cmd, oldname, orig_oldname,
+                print_listresponse(listargs.cmd,
+                                   reported_oldname,
+                                   orig_oldname,
                                    imapd_namespace.hier_sep,
-                                   MBOX_ATTRIBUTE_NONEXISTENT, NULL,
+                                   MBOX_ATTRIBUTE_NONEXISTENT,
+                                   NULL,
                                    unsolicited_objectid(mbentry, &objectid));
                 buf_free(&objectid);
             }
@@ -8779,8 +8767,7 @@ done:
     mboxlist_entry_free(&mbentry);
     mboxlist_entry_free(&olddestmbentry);
     mboxlist_entry_free(&newdestmbentry);
-    if (oldname != orig_oldname) free(oldname);
-    if (newname != orig_newname) free(newname);
+    free(reported_oldname);
     strarray_fini(&listargs.pat);
     free(oldextname);
     free(newextname);
@@ -9228,6 +9215,22 @@ static void cmd_changesub(char *tag, char *namespace, char *name, int add)
                 r = IMAP_MAILBOX_NOTSUPPORTED;
             }
             else {
+                /* a subscription that outlived its mailbox keeps the
+                 * normalization form it was made in, which is preferred,
+                 * as the name as sent is when looking up a mailbox */
+                if (!add) {
+                    char *exact = mboxname_from_external_exact(name,
+                                                               &imapd_namespace,
+                                                               imapd_userid);
+                    if (exact && !mboxlist_checksub(exact, imapd_userid)) {
+                        free(intname);
+                        intname = exact;
+                    }
+                    else {
+                        free(exact);
+                    }
+                }
+
                 r = mboxlist_changesub(intname, imapd_userid, imapd_authstate, add, force, 1, 0);
             }
             free(intname);
@@ -11657,7 +11660,7 @@ static void cmd_setannotation(const char *tag, char *mboxpat)
  *
  * The command has been parsed up to the entry-att list
  */
-static void cmd_setmetadata(const char *tag, char *mboxpat)
+static void cmd_setmetadata(const char *tag, char *mboxname)
 {
     int c, r = 0;
     struct entryattlist *entryatts = NULL;
@@ -11683,7 +11686,7 @@ static void cmd_setmetadata(const char *tag, char *mboxpat)
     annotate_state_set_auth(astate, imapd_userisadmin,
                             imapd_userid, imapd_authstate);
     if (!r) {
-        if (!*mboxpat) {
+        if (!*mboxname) {
             r = annotate_state_set_server(astate);
             if (!r)
                 r = annotate_state_store(astate, entryatts);
@@ -11691,7 +11694,11 @@ static void cmd_setmetadata(const char *tag, char *mboxpat)
         else {
             struct annot_store_rock arock;
             arock.entryatts = entryatts;
-            r = apply_mailbox_pattern(astate, mboxpat, annot_store_cb, &arock);
+            /* RFC 5464 takes a mailbox name, not a pattern */
+            strarray_t mboxes = STRARRAY_INITIALIZER;
+            strarray_append(&mboxes, mboxname);
+            r = apply_mailbox_array(astate, &mboxes, annot_store_cb, &arock);
+            strarray_fini(&mboxes);
         }
     }
     if (!r)
@@ -14102,6 +14109,7 @@ static void add_intermediates(const char *extname, struct list_rock *lrock)
     mbname_t *mbname = mbname_from_extname(extname,
                                            &imapd_namespace, imapd_userid);
     strarray_t inter = STRARRAY_INITIALIZER;
+    strarray_t inter_intnames = STRARRAY_INITIALIZER;
 
     /* build a list of "missing" ancestors (youngest to oldest) */
     while (strarray_size(mbname_boxes(mbname))) {
@@ -14114,23 +14122,27 @@ static void add_intermediates(const char *extname, struct list_rock *lrock)
             mboxname_is_prefix(lrock->last_name, extname)) break;
 
         strarray_push(&inter, extname);
+        strarray_push(&inter_intnames, mbname_intname(mbname));
     }
     mbname_free(&mbname);
 
     /* output the ancestors (oldest to youngest) */
     char *ancestor;
     while ((ancestor = strarray_pop(&inter))) {
+        char *intname = strarray_pop(&inter_intnames);
         mbentry_t *mbentry = NULL;
 
-        if (!mboxlist_lookup_allow_all(ancestor, &mbentry, NULL)) {
+        if (!mboxlist_lookup_allow_all(intname, &mbentry, NULL)) {
             mbentry->mbtype |= MBTYPE_INTERMEDIATE;  /* force \NonExistent */
             perform_output(ancestor, mbentry, lrock);
         }
 
         mboxlist_entry_free(&mbentry);
+        free(intname);
         free(ancestor);
     }
     strarray_fini(&inter);
+    strarray_fini(&inter_intnames);
 }
 
 static int is_noinferiors(struct findall_data *data, struct list_rock *rock)

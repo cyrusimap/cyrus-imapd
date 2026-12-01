@@ -92,6 +92,35 @@ void mbname_truncate_boxes(mbname_t *mbname, size_t len);
 void mbname_free(mbname_t **mbnamep);
 
 char *mboxname_from_external(const char *extname, const struct namespace *ns, const char *userid);
+
+/**
+ * The internal name for extname in exactly the normalization form it has.
+ *
+ * mboxname_from_external() resolves extname to the form an existing
+ * mailbox has, or to NFC.  This is for a name that refers to something
+ * other than a mailbox, such as a subscription that outlived its mailbox.
+ *
+ * @return the name, to be freed by the caller
+ */
+char *mboxname_from_external_exact(const char *extname,
+                                   const struct namespace *ns,
+                                   const char *userid);
+
+/**
+ * The external name by which the mailbox that extname finds is reported,
+ * if it differs from extname only in normalization form.
+ *
+ * mbname_from_extname() finds a mailbox by any normalization form of
+ * its name, and names a new mailbox in NFC (RFC 9755, Section 3), and
+ * mbname_extname() reports a UTF-8 name in NFC.
+ *
+ * @return the name, to be freed by the caller, or NULL if extname
+ *         already is the name reported
+ */
+char *mboxname_normalize_external(const char *extname,
+                                  const struct namespace *ns,
+                                  const char *userid);
+
 char *mboxname_to_external(const char *intname, const struct namespace *ns, const char *userid);
 
 

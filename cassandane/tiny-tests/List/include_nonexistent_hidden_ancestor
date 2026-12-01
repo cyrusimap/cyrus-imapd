@@ -1,0 +1,40 @@
+#!perl
+use Cassandane::Tiny;
+
+sub test_include_nonexistent_hidden_ancestor
+    :AltNamespace :UnixHierarchySep
+    ($self)
+{
+    my $admintalk = $self->{adminstore}->get_client();
+    for my $name ('user/other', 'user/other/hidden', 'user/other/hidden/shared')
+    {
+        $admintalk->create($name);
+        $self->assert_str_equals('ok',
+                                 $admintalk->get_last_completion_response());
+    }
+    $admintalk->setacl('user/other/hidden/shared', cassandane => 'lr');
+
+    my $talk = $self->{store}->get_client();
+    my sub list_other (@selection) {
+        my %list;
+        $talk->_imap_cmd('LIST', 0,
+                         { list => sub ($, $data) {
+                               $list{$data->[2]} = [sort @{$data->[0]}] } },
+                         @selection ? \@selection : (),
+                         '', 'Other Users/other/*');
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+        return \%list;
+    }
+
+    xlog $self, "LIST shows only the shared mailbox";
+    $self->assert_cmp_deeply(
+        { 'Other Users/other/hidden/shared' => ['\\HasNoChildren'] },
+        list_other());
+
+    xlog $self, "LIST with vendor.fm-include-nonexistent adds its ancestors";
+    $self->assert_cmp_deeply(
+        { 'Other Users/other' => ['\\HasChildren', '\\NonExistent'],
+          'Other Users/other/hidden' => ['\\HasChildren', '\\NonExistent'],
+          'Other Users/other/hidden/shared' => ['\\HasNoChildren'] },
+        list_other('vendor.fm-include-nonexistent'));
+}

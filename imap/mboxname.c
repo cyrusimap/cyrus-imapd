@@ -60,6 +60,9 @@ struct mbname_parts {
     char *extname;
     char *recipient;
     char *jmapid_scope;
+
+    /* a box differs from the extname it was parsed from */
+    bool normalized;
 };
 
 #define XX 127
@@ -647,9 +650,136 @@ static bool utf8_is_valid(const char *s)
     return !counts.invalid && !counts.bytelen[0];
 }
 
-EXPORTED mbname_t *mbname_from_extname(const char *extname,
-                                       const struct namespace *ns,
-                                       const char *userid)
+/* Whether a mailbox or an intermediate has the name of mbname */
+static bool mbname_exists(const mbname_t *mbname)
+{
+    mbentry_t *mbentry = NULL;
+    int r = mboxlist_lookup_allow_all(mbname_intname(mbname), &mbentry, NULL);
+    bool exists = !r && !(mbentry->mbtype & MBTYPE_DELETED);
+    mboxlist_entry_free(&mbentry);
+    return exists;
+}
+
+/* Append the IMAP UTF-7 encoding of utf8 to forms, unless already there */
+static void add_box_form(strarray_t *forms, const char *utf8, charset_t cs)
+{
+    if (!utf8) {
+        return;
+    }
+
+    char *box = charset_to_imaputf7(utf8, strlen(utf8), cs, ENCODING_NONE);
+    if (box) {
+        strarray_add(forms, box);
+    }
+    free(box);
+}
+
+/* RFC 9755, Section 3: the same name in another normalization form must
+ * find the same mailbox.  Each box keeps the form, as sent, NFC or NFD
+ * in that order, under which a mailbox or intermediate already exists,
+ * and is otherwise NFC.  A mailbox created by an older client can have
+ * a name that isn't NFC, and a new one always gets an NFC name. */
+static void mbname_normalize_boxes(mbname_t *mbname)
+{
+    if (!mbname->boxes || mbname->is_deleted) {
+        return;
+    }
+
+    charset_t utf7 = CHARSET_UNKNOWN_CHARSET;
+    charset_t utf8 = CHARSET_UNKNOWN_CHARSET;
+    strarray_t forms = STRARRAY_INITIALIZER;
+
+    for (int i = 0; i < strarray_size(mbname->boxes); i++) {
+        const char *box = strarray_nth(mbname->boxes, i);
+
+        /* an ASCII box has only the one form */
+        if (!strchr(box, '&')) {
+            continue;
+        }
+
+        if (utf7 == CHARSET_UNKNOWN_CHARSET) {
+            utf7 = charset_lookupname("imap-utf-7");
+            utf8 = charset_lookupname("utf-8");
+        }
+
+        char *sent = charset_to_utf8cstr(box, strlen(box), utf7, ENCODING_NONE);
+        char *nfc = sent ? charset_utf8_normalize(sent) : NULL;
+        char *nfd = sent ? charset_utf8_normalize_nfd(sent) : NULL;
+        char *nfc_box =
+            nfc ? charset_to_imaputf7(nfc, strlen(nfc), utf8, ENCODING_NONE)
+                : NULL;
+
+        /* a box that isn't valid modified UTF-7 stays as sent */
+        add_box_form(&forms, sent, utf8);
+        if (nfc_box && strarray_size(&forms)
+            && !strcmp(box, strarray_nth(&forms, 0)))
+        {
+            strarray_add(&forms, nfc_box);
+            add_box_form(&forms, nfd, utf8);
+        }
+
+        if (strarray_size(&forms) > 1) {
+            mbname_t *parent = mbname_dup(mbname);
+            const char *form = nfc_box; /* for a name nothing has yet */
+
+            mbname_truncate_boxes(parent, i);
+            for (int j = 0; j < strarray_size(&forms); j++) {
+                mbname_push_boxes(parent, strarray_nth(&forms, j));
+                if (mbname_exists(parent)) {
+                    form = strarray_nth(&forms, j);
+                    break;
+                }
+                free(mbname_pop_boxes(parent));
+            }
+            mbname_free(&parent);
+
+            if (strcmp(form, box)) {
+                _mbdirty(mbname);
+                strarray_set(mbname->boxes, i, form);
+                mbname->normalized = true;
+            }
+        }
+
+        strarray_truncate(&forms, 0);
+        free(sent);
+        free(nfc);
+        free(nfd);
+        free(nfc_box);
+    }
+
+    strarray_fini(&forms);
+    charset_free(&utf7);
+    charset_free(&utf8);
+}
+
+EXPORTED char *mboxname_normalize_external(const char *extname,
+                                           const struct namespace *ns,
+                                           const char *userid)
+{
+    mbname_t *mbname = mbname_from_extname(extname, ns, userid);
+    char *normalized = NULL;
+
+    if (mbname) {
+        char *nfc = charset_utf8_normalize(extname);
+        bool sent_nfc = !nfc || !strcmp(nfc, extname);
+        const char *reported = mbname_extname(mbname, ns, userid);
+
+        if ((mbname->normalized || !sent_nfc) && reported
+            && strcmp(reported, extname))
+        {
+            normalized = xstrdup(reported);
+        }
+        free(nfc);
+    }
+    mbname_free(&mbname);
+
+    return normalized;
+}
+
+static mbname_t *mbname_from_extname_full(const char *extname,
+                                          const struct namespace *ns,
+                                          const char *userid,
+                                          bool normalize)
 {
     mbname_t *mbname = NULL, *userparts = NULL;
     char *freeme = NULL;
@@ -666,14 +796,9 @@ EXPORTED mbname_t *mbname_from_extname(const char *extname,
             return NULL;
         }
 
-        /* RFC 9755, Section 3: the same name in another normalization
-         * form must find the same mailbox */
-        char *nfc = charset_utf8_normalize(extname);
-        const char *src = nfc ? nfc : extname;
-
         /* Encode mailbox name in IMAP UTF-7 */
-        freeme = charset_to_imaputf7(src, strlen(src), cs, ENCODING_NONE);
-        free(nfc);
+        freeme =
+            charset_to_imaputf7(extname, strlen(extname), cs, ENCODING_NONE);
         charset_free(&cs);
 
         if (!freeme) {
@@ -871,6 +996,11 @@ EXPORTED mbname_t *mbname_from_extname(const char *extname,
     }
 
  done:
+    /* not for a specialuse name, which comes from an existing mailbox */
+    if (normalize && mbname && mbname->extname) {
+        mbname_normalize_boxes(mbname);
+    }
+
     mbname_free(&userparts);
     free(freeme);
 
@@ -973,6 +1103,23 @@ EXPORTED char *mboxname_to_userid(const char *intname)
 {
     mbname_t *mbname = mbname_from_intname(intname);
     char *res = xstrdupnull(mbname_userid(mbname));
+    mbname_free(&mbname);
+    return res;
+}
+
+EXPORTED mbname_t *mbname_from_extname(const char *extname,
+                                       const struct namespace *ns,
+                                       const char *userid)
+{
+    return mbname_from_extname_full(extname, ns, userid, true);
+}
+
+EXPORTED char *mboxname_from_external_exact(const char *extname,
+                                            const struct namespace *ns,
+                                            const char *userid)
+{
+    mbname_t *mbname = mbname_from_extname_full(extname, ns, userid, false);
+    char *res = xstrdupnull(mbname_intname(mbname));
     mbname_free(&mbname);
     return res;
 }
@@ -1414,6 +1561,17 @@ EXPORTED const char *mbname_extname(const mbname_t *mbname, const struct namespa
         }
 
         charset_free(&cs);
+
+        /* RFC 6855, Section 3: UTF-8 mailbox names are Net-Unicode, but
+         * a mailbox created over IMAP UTF-7 can have a name that isn't
+         * NFC.  A deleted mailbox is found only by its name as stored. */
+        if (!mbname->is_deleted) {
+            char *nfc = charset_utf8_normalize(backdoor->extname);
+            if (nfc) {
+                free(backdoor->extname);
+                backdoor->extname = nfc;
+            }
+        }
     }
 
  done:

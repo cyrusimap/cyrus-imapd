@@ -1,0 +1,104 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+sub test_mboxname_nfd_stored
+    :NoAltNameSpace
+    ($self)
+{
+    $self->make_message("foo") or die;
+
+    my $talk = $self->{store}->get_client();
+    for my $name ('INBOX.Caf&AOk-', 'INBOX.Pass&AOk-', 'INBOX.P&AOg-re') {
+        $talk->_imap_cmd('CREATE', 0, '', $name);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+
+    xlog $self, "Give the mailboxes NFD names, as older clients created them";
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-'  => 'user.cassandane.Cafe&AwE-',
+        'user.cassandane.Pass&AOk-' => 'user.cassandane.Passe&AwE-',
+        'user.cassandane.P&AOg-re'  => 'user.cassandane.Pe&AwA-re',
+    );
+
+    $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    my $nfd = encode_utf8("INBOX.Cafe\x{301}");
+    my $nfc = encode_utf8("INBOX.Caf\x{e9}");
+
+    xlog $self, "STATUS, COPY, APPEND and SELECT find a mailbox by its NFD name";
+    $talk->_imap_cmd('STATUS', 0, 'status', { Quote => $nfd }, ['messages']);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $talk->_imap_cmd('SELECT', 0, '', 'INBOX');
+    $talk->_imap_cmd('COPY', 0, '', '1', { Quote => $nfd });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $talk->_imap_cmd('APPEND', 0, '', { Quote => $nfd },
+                     { Literal => "Subject: bar\r\n\r\nbar\r\n" });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $talk->_imap_cmd('SELECT', 0, '', { Quote => $nfd });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->assert_num_equals(2, $talk->get_response_code('exists'));
+
+    xlog $self, "STATUS and SELECT find a mailbox stored as NFD by its NFC name";
+    $talk->_imap_cmd('STATUS', 0, 'status', { Quote => $nfc }, ['messages']);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $talk->_imap_cmd('SELECT', 0, '', { Quote => $nfc });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->assert_num_equals(2, $talk->get_response_code('exists'));
+
+    xlog $self, "CREATE puts a child under its NFD parent";
+    $talk->_imap_cmd('CREATE', 0, '', { Quote => "$nfc.Child" });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    xlog $self, "RENAME and DELETE find a mailbox by its NFD name";
+    $talk->_imap_cmd('SELECT', 0, '', 'INBOX');
+    $talk->_imap_cmd('RENAME', 0, '', { Quote => $nfd }, 'INBOX.Renamed');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $talk->_imap_cmd('DELETE', 0, '',
+                     { Quote => encode_utf8("INBOX.Passe\x{301}") });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    xlog $self, "CREATE by either form finds the mailbox, not a free name";
+    for my $name ("INBOX.Pe\x{300}re", "INBOX.P\x{e8}re") {
+        $talk->_imap_cmd('CREATE', 0, '', { Quote => encode_utf8($name) });
+        $self->assert_str_equals('no', $talk->get_last_completion_response());
+    }
+
+    xlog $self, "No mailbox got an NFC twin";
+    $self->{store}->disconnect();
+    $talk = $self->{store}->get_client();
+    my @names = sort map { $_->[2] } @{$talk->list('', 'INBOX.*')};
+    $self->assert_cmp_deeply(
+        ["INBOX.Pe\x{300}re", 'INBOX.Renamed', 'INBOX.Renamed.Child'],
+        \@names);
+
+    xlog $self, "IMAP4rev2 SELECT by the NFC name lists it, with no OLDNAME";
+    $talk->_imap_cmd('ENABLE', 0, 'enabled', 'IMAP4rev2');
+    my @lists;
+    my %handlers = (list => sub { push @lists, $_[1] });
+
+    $talk->_imap_cmd('SELECT', 0, \%handlers,
+                     { Quote => encode_utf8("INBOX.P\x{e8}re") });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->assert_cmp_deeply(
+        [[ ignore(), ignore(), encode_utf8("INBOX.P\x{e8}re") ]],
+        \@lists);
+
+    xlog $self, "IMAP4rev2 SELECT by the stored NFD name lists the NFC name";
+    @lists = ();
+    $talk->_imap_cmd('SELECT', 0, \%handlers,
+                     { Quote => encode_utf8("INBOX.Pe\x{300}re") });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->assert_cmp_deeply(
+        [[ ignore(), ignore(), encode_utf8("INBOX.P\x{e8}re"),
+           [ 'OLDNAME', [ encode_utf8("INBOX.Pe\x{300}re") ] ] ]],
+        \@lists);
+}
