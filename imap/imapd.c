@@ -14099,6 +14099,7 @@ static void add_intermediates(const char *extname, struct list_rock *lrock)
     mbname_t *mbname = mbname_from_extname(extname,
                                            &imapd_namespace, imapd_userid);
     strarray_t inter = STRARRAY_INITIALIZER;
+    strarray_t inter_intnames = STRARRAY_INITIALIZER;
 
     /* build a list of "missing" ancestors (youngest to oldest) */
     while (strarray_size(mbname_boxes(mbname))) {
@@ -14111,23 +14112,27 @@ static void add_intermediates(const char *extname, struct list_rock *lrock)
             mboxname_is_prefix(lrock->last_name, extname)) break;
 
         strarray_push(&inter, extname);
+        strarray_push(&inter_intnames, mbname_intname(mbname));
     }
     mbname_free(&mbname);
 
     /* output the ancestors (oldest to youngest) */
     char *ancestor;
     while ((ancestor = strarray_pop(&inter))) {
+        char *intname = strarray_pop(&inter_intnames);
         mbentry_t *mbentry = NULL;
 
-        if (!mboxlist_lookup_allow_all(ancestor, &mbentry, NULL)) {
+        if (!mboxlist_lookup_allow_all(intname, &mbentry, NULL)) {
             mbentry->mbtype |= MBTYPE_INTERMEDIATE;  /* force \NonExistent */
             perform_output(ancestor, mbentry, lrock);
         }
 
         mboxlist_entry_free(&mbentry);
+        free(intname);
         free(ancestor);
     }
     strarray_fini(&inter);
+    strarray_fini(&inter_intnames);
 }
 
 static int is_noinferiors(struct findall_data *data, struct list_rock *rock)
