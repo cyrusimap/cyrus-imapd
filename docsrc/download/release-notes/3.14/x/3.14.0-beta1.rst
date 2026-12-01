@@ -73,11 +73,12 @@ Storage changes
   default has changed.  A zeroskip database is an append-only directory rather
   than a single file, and readers take no lock.  If you adopt zeroskip, make
   sure any scripts that back up or copy database files can handle directories.
-  See also :imapdconf:`zeroskip_index_path`.
+  See also :imapdconf:`zeroskip_index_path`. The zeroskip backend is
+  experimental.
 * The new :imapdconf:`compact_ids` option can enable compact JMAP object ids
   for every user, rather than per user.  The default, ``per-user``, is the
-  existing behavior.  ``always`` will be the only behavior in the next major
-  release, so see :ref:`upgrade_3.14_compact_ids` for how to get there.
+  existing behavior. See :ref:`upgrade_3.14_compact_ids` if you want to
+  enable compact ids.
 
 .. _relnotes-3.14.0-beta1_build:
 

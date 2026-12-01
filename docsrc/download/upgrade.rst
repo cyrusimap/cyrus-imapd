@@ -168,9 +168,9 @@ ids through replication after the source server creates them.
 Compact ids
 ###########
 
-Nothing is required when upgrading.  But the new :imapdconf:`compact_ids`
-option has a setting, ``always``, which will be the only behavior in the next
-major release, so now is a good time to migrate.  For every user:
+Nothing is required when upgrading.  If you want to use the new compact
+ids, the new :imapdconf:`compact_ids` option has a setting, ``always``,
+that can be enabled. To do so, for every user:
 
 1. Upgrade all of their mailboxes to index version 20, with
    ``reconstruct -V max -u <userid>``.

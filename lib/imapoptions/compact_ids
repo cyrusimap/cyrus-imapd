@@ -24,6 +24,3 @@ Compact ids affect quite a few JMAP types as well as IMAP OBJECTID data items.
     are derived from the nanosecond internaldate, which only exists in
     mailbox index version 20 and later, and compact ids in general require
     conversations database version 2 or later.
-
-    "always" will be the only effective setting in the next major release, and
-    this option will be removed.
