@@ -1437,6 +1437,28 @@ sub _reconnect_all
     }
 }
 
+# Rename mailboxes and their children in mailboxes.db of every running
+# backend, typically to give them names that no client can create, such
+# as NFD names that older clients created.  %renames maps internal names.
+sub rename_mailboxes
+{
+    my ($self, %renames) = @_;
+
+    my @backends = grep { defined } map { $self->{$_} }
+                   qw(instance backend2 replica);
+
+    my $renamed = 0;
+    $renamed += $_->rename_in_mailboxes_db(%renames) for @backends;
+    die "no mailbox to rename" if !$renamed;
+
+    # a murder frontend gets the new names from the mupdate master
+    if ($self->{frontend}) {
+        for my $backend (grep { defined } $self->{instance}, $self->{backend2}) {
+            $backend->run_command({ cyrus => 1 }, 'ctl_mboxlist', '-m');
+        }
+    }
+}
+
 sub run_replication
 {
     my ($self, %opts) = @_;

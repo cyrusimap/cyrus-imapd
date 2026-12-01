@@ -1,0 +1,35 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+
+sub test_mboxname_nfd_utf7_lookup
+    :NoAltNameSpace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('CREATE', 0, '', 'INBOX.Caf&AOk-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+    );
+
+    xlog $self, "An IMAP UTF-7 NFC name finds a mailbox stored as NFD";
+    $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('STATUS', 0, 'status', 'INBOX.Caf&AOk-', ['messages']);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $talk->_imap_cmd('SELECT', 0, '', 'INBOX.Caf&AOk-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $talk->unselect();
+
+    $talk->_imap_cmd('CREATE', 0, '', 'INBOX.Caf&AOk-');
+    $self->assert_str_equals('no', $talk->get_last_completion_response());
+
+    $talk->_imap_cmd('CREATE', 0, '', 'INBOX.Caf&AOk-.Child');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    my @names = sort map { $_->[2] } @{$talk->list('', 'INBOX.*')};
+    $self->assert_cmp_deeply(
+        ["INBOX.Cafe\x{301}", "INBOX.Cafe\x{301}.Child"], \@names);
+}

@@ -1,0 +1,32 @@
+#!perl
+use Cassandane::Tiny;
+
+# A CATENATE URL finds a mailbox stored with a name that isn't NFC by its
+# NFC name
+sub test_mboxname_nfd_catenate_url
+    :NoAltNameSpace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('CREATE', 0, '', 'INBOX.Caf&AOk-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $talk->_imap_cmd('APPEND', 0, '', 'INBOX.Caf&AOk-',
+                     { Literal => "Subject: foo\r\n\r\nfoo\r\n" });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+    );
+
+    xlog $self, "CATENATE a message by a URL with the NFC name";
+    $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('APPEND', 0, '', 'INBOX', 'CATENATE',
+                     [ 'URL', '/INBOX.Caf%C3%A9/;UID=1' ]);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    my %status;
+    $talk->_imap_cmd('STATUS', 0,
+                     { status => sub ($, $data) { %status = @{$data->[1]} } },
+                     'INBOX', ['messages']);
+    $self->assert_num_equals(1, $status{MESSAGES});
+}

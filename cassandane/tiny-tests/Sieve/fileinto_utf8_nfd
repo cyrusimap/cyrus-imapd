@@ -1,0 +1,42 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+sub test_fileinto_utf8_nfd
+    :SieveUTF8Fileinto :NoAltNamespace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('CREATE', 0, '', 'INBOX.Caf&AOk-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    xlog $self, "Store INBOX.Café as NFD, as older clients created it";
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+    );
+
+    $self->{instance}->install_sieve_script(encode_utf8(<<"SIEVE"));
+require ["fileinto", "mailbox"];
+if header :is "Subject" "cafe" {
+    fileinto "INBOX.Caf\x{e9}";
+}
+if header :is "Subject" "pere" {
+    fileinto :create "INBOX.Pe\x{300}re";
+}
+SIEVE
+
+    xlog $self, "fileinto by the NFC name delivers into the NFD mailbox";
+    $self->{instance}->deliver($self->{gen}->generate(subject => 'cafe'));
+    $talk = $self->{store}->get_client();
+    my %status;
+    $talk->_imap_cmd('STATUS', 0,
+                     { status => sub ($, $data) { %status = @{$data->[1]} } },
+                     'INBOX.Cafe&AwE-', ['messages']);
+    $self->assert_num_equals(1, $status{MESSAGES});
+
+    xlog $self, "fileinto :create by an NFD name creates an NFC mailbox";
+    $self->{instance}->deliver($self->{gen}->generate(subject => 'pere'));
+    my @names = sort map { $_->[2] } @{$talk->list('', 'INBOX.*')};
+    $self->assert_cmp_deeply(["INBOX.Cafe\x{301}", "INBOX.P\x{e8}re"], \@names);
+}

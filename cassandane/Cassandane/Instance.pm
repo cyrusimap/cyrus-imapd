@@ -3291,9 +3291,79 @@ sub read_mailboxes_db
         redirects => {
             stdout => $outfile,
         },
-    }, 'ctl_mboxlist', '-d');
+    }, 'ctl_mboxlist', '-d', ($params->{intermediates} ? '-y' : ()));
 
     return JSON::decode_json(slurp_file($outfile));
+}
+
+# Rewrite entries of mailboxes.db with "ctl_mboxlist -u", which a running
+# instance tolerates.  $edit gets each mailbox name and its line of a
+# "ctl_mboxlist -d" dump, and returns the lines to undump in its place, or
+# nothing to leave the entry alone.  $before_undump, if given, runs once
+# the edits are known.  The text, not decoded JSON, keeps the order of
+# each ACL.
+sub edit_mailboxes_db
+{
+    my ($self, $edit, $before_undump) = @_;
+
+    my $basedir = $self->get_basedir();
+    my $dumpfile = "$basedir/$$-edit.dump";
+    $self->read_mailboxes_db({ outfile => $dumpfile });
+
+    my @lines;
+    for my $line (split /\n/, slurp_file($dumpfile)) {
+        my ($name) = $line =~ m/^"((?:[^"\\]|\\.)*)": \{/ or next;
+        $line =~ s/,\s*$//;
+        push @lines, $edit->($name, $line);
+    }
+    return 0 if !@lines;
+
+    open my $fh, '>', $dumpfile or die "open $dumpfile: $!";
+    print $fh "{\n" . join(",\n", @lines) . "\n}\n";
+    close $fh;
+
+    $before_undump->() if $before_undump;
+    $self->run_command({ cyrus => 1, redirects => { stdin => $dumpfile } },
+                       'ctl_mboxlist', '-u');
+    return scalar @lines;
+}
+
+# Rename mailboxes and their children in mailboxes.db, as if they had
+# always had their new names: %renames maps internal names.  This can give
+# mailboxes names that no client can create.
+sub rename_in_mailboxes_db
+{
+    my ($self, %renames) = @_;
+
+    my @delete;
+    my $count = $self->edit_mailboxes_db(sub {
+        my ($name, $line) = @_;
+        my ($from) = grep { $name eq $_ || index($name, "$_.") == 0 }
+                     keys %renames
+            or return;
+        my $to = $renames{$from} . substr($name, length $from);
+
+        # the new N and I records replace the old ones, without the old
+        # name in the mailbox's name history
+        die "can't rename $name" if $name =~ m/!/;
+        push @delete, [ 'DELETE', 'N' . join("\x1f",
+                                       map { tr/^/./r } split /\./, $name) ];
+        my ($uniqueid) = $line =~ m/"uniqueid": "([^"]+)"/;
+        push @delete, [ 'DELETE', "I$uniqueid" ] if $uniqueid;
+
+        $line =~ s/"\Q$name\E"/"$to"/g;
+        return $line;
+    }, sub {
+        my $basedir = $self->get_basedir();
+        my $res = $self->run_dbcommand_cb(sub {},
+            $self->{config}->get('mboxlist_db_path')
+                // "$basedir/conf/mailboxes.db",
+            $self->{config}->get('mboxlist_db'),
+            @delete);
+        die "cyr_dbtool failed: $res" if $res ne 'ok';
+    });
+
+    return $count;
 }
 
 sub run_cyr_info

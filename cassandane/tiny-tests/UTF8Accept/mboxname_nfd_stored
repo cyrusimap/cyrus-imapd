@@ -1,38 +1,7 @@
 #!perl
 use Cassandane::Tiny;
-use Cassandane::Util::Slurp;
 use utf8;
 use Encode qw(encode_utf8);
-
-# Rename mailboxes in mailboxes.db, as no client can now create an NFD name
-sub rename_in_mailboxes_db ($self, %renames)
-{
-    my $instance = $self->{instance};
-    my $basedir = $instance->get_basedir();
-
-    $self->{store}->disconnect();
-    $instance->stop();
-    $instance->{re_use_dir} = 1;
-
-    my $dumpfile = "$basedir/$$-dump.out";
-    $instance->read_mailboxes_db({ outfile => $dumpfile });
-    my $dump = slurp_file($dumpfile);
-    while (my ($from, $to) = each %renames) {
-        $dump =~ s/\Q$from\E/$to/g;
-    }
-    open my $fh, '>', $dumpfile or die "open $dumpfile: $!";
-    print $fh $dump;
-    close $fh;
-
-    my $mboxlist_db_path = $instance->{config}->get('mboxlist_db_path')
-                           // "$basedir/conf/mailboxes.db";
-    unlink $mboxlist_db_path or die "unlink $mboxlist_db_path: $!";
-    $instance->run_command({ cyrus => 1, redirects => { stdin => $dumpfile } },
-                           'ctl_mboxlist', '-u');
-
-    $instance->start();
-    $self->{store}->connect();
-}
 
 sub test_mboxname_nfd_stored
     :NoAltNameSpace
@@ -47,10 +16,10 @@ sub test_mboxname_nfd_stored
     }
 
     xlog $self, "Give the mailboxes NFD names, as older clients created them";
-    $self->rename_in_mailboxes_db(
-        'Caf&AOk-'  => 'Cafe&AwE-',
-        'Pass&AOk-' => 'Passe&AwE-',
-        'P&AOg-re'  => 'Pe&AwA-re',
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-'  => 'user.cassandane.Cafe&AwE-',
+        'user.cassandane.Pass&AOk-' => 'user.cassandane.Passe&AwE-',
+        'user.cassandane.P&AOg-re'  => 'user.cassandane.Pe&AwA-re',
     );
 
     $talk = $self->{store}->get_client();

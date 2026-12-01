@@ -1,0 +1,63 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+sub test_mboxname_nfd_commands
+    :NoAltNameSpace
+    ($self)
+{
+    $self->make_message("foo") or die;
+
+    my $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('CREATE', 0, '', 'INBOX.Caf&AOk-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+    );
+
+    $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+
+    my $nfc = { Quote => encode_utf8("INBOX.Caf\x{e9}") };
+    my $nfd = { Quote => encode_utf8("INBOX.Cafe\x{301}") };
+
+    xlog $self, "MOVE and EXAMINE find a mailbox stored as NFD by its NFC name";
+    $talk->_imap_cmd('SELECT', 0, '', 'INBOX');
+    $talk->_imap_cmd('MOVE', 0, '', '1', $nfc);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $talk->_imap_cmd('EXAMINE', 0, '', $nfc);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->assert_num_equals(1, $talk->get_response_code('exists'));
+    $talk->unselect();
+
+    xlog $self, "SUBSCRIBE by the NFC name subscribes to the NFD mailbox";
+    my @lsub;
+    my %lsub_handlers = (lsub => sub ($, $data) { push @lsub, $data->[2] });
+    $talk->_imap_cmd('SUBSCRIBE', 0, '', $nfc);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $talk->_imap_cmd('LSUB', 0, \%lsub_handlers, '', 'INBOX.*');
+    $self->assert_cmp_deeply([encode_utf8("INBOX.Cafe\x{301}")], \@lsub);
+
+    $talk->_imap_cmd('UNSUBSCRIBE', 0, '', $nfd);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    @lsub = ();
+    $talk->_imap_cmd('LSUB', 0, \%lsub_handlers, '', 'INBOX.*');
+    $self->assert_cmp_deeply([], \@lsub);
+
+    xlog $self, "SETACL and GETACL by either form reach the same mailbox";
+    $talk->_imap_cmd('SETACL', 0, '', $nfc, 'anyone', 'lr');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    my @acl;
+    $talk->_imap_cmd('GETACL', 0, { acl => sub ($, $data) { @acl = @$data } },
+                     $nfd);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    my %rights = @acl[1 .. $#acl];
+    $self->assert_str_equals('lr', $rights{anyone});
+
+    xlog $self, "GETQUOTAROOT finds a mailbox stored as NFD by its NFC name";
+    $talk->_imap_cmd('GETQUOTAROOT', 0, '', $nfc);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+}

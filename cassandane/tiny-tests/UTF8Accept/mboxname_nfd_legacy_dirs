@@ -1,0 +1,89 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+# With legacy directories, a mailbox's files are where its name, as stored,
+# puts them, so a name that isn't NFC has to lead to the files of that name
+sub test_mboxname_nfd_legacy_dirs
+    :NoAltNameSpace :MailboxLegacyDirs
+    ($self)
+{
+    my $instance = $self->{instance};
+    my $talk = $self->{store}->get_client();
+    for my $name ('INBOX.Caf&AOk-', 'INBOX.Pass&AOk-') {
+        $talk->_imap_cmd('CREATE', 0, '', $name);
+        $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    }
+    $talk->_imap_cmd('APPEND', 0, '', 'INBOX.Caf&AOk-',
+                     { Literal => "Subject: one\r\n\r\none\r\n" });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->{store}->disconnect();
+
+    my sub dirs ($intname) {
+        my $paths = $instance->run_mbpath('-7', $intname);
+        my %seen;
+        return grep { !ref && -d && !$seen{$_}++ } values %$paths;
+    }
+
+    xlog $self, "Store the names as NFD, with their files where those names put them";
+    my %renames = (
+        'user.cassandane.Caf&AOk-'  => 'user.cassandane.Cafe&AwE-',
+        'user.cassandane.Pass&AOk-' => 'user.cassandane.Passe&AwE-',
+    );
+    my %olddirs = map { $_ => [ dirs($_) ] } keys %renames;
+    $self->rename_mailboxes(%renames);
+    while (my ($from, $to) = each %renames) {
+        my ($fromleaf, $toleaf) = map { (split /\./)[-1] } $from, $to;
+        for my $dir ($olddirs{$from}->@*) {
+            (my $new = $dir) =~ s{/\Q$fromleaf\E(/?)$}{/$toleaf$1}
+                or die "no $fromleaf in $dir";
+            rename $dir, $new or die "rename $dir: $!";
+        }
+    }
+    my @nfddirs = dirs('user.cassandane.Cafe&AwE-');
+    $self->assert(scalar @nfddirs, "the NFD mailbox has its files");
+
+    my sub messages ($talk, $name) {
+        my %status;
+        $talk->_imap_cmd('STATUS', 0,
+                         { status => sub ($, $data) { %status = @{$data->[1]} } },
+                         $name, ['messages']);
+        return $status{MESSAGES};
+    }
+
+    xlog $self, "Either form finds the NFD mailbox's files, over UTF-7 and UTF-8";
+    $talk = $self->{store}->get_client();
+    $talk->_imap_cmd('SELECT', 0, '', 'INBOX.Caf&AOk-');
+    $self->assert_num_equals(1, $talk->get_response_code('exists'));
+    $talk->unselect();
+
+    $talk->_imap_cmd('APPEND', 0, '', 'INBOX.Caf&AOk-',
+                     { Literal => "Subject: two\r\n\r\ntwo\r\n" });
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->assert_num_equals(2, messages($talk, 'INBOX.Cafe&AwE-'));
+
+    my $utf8talk = $self->{instance}->get_service('imap')
+                                    ->create_store()->get_client();
+    $utf8talk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+    for my $name ("INBOX.Caf\x{e9}", "INBOX.Cafe\x{301}") {
+        $utf8talk->_imap_cmd('SELECT', 0, '', { Quote => encode_utf8($name) });
+        $self->assert_num_equals(2, $utf8talk->get_response_code('exists'));
+    }
+    $utf8talk->unselect();
+
+    xlog $self, "RENAME by the NFC name moves the NFD mailbox's files";
+    $talk->_imap_cmd('RENAME', 0, '', 'INBOX.Caf&AOk-', 'INBOX.Moved');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->assert_not_file_test($_, '-e') for @nfddirs;
+    $self->assert(scalar dirs('user.cassandane.Moved'),
+                  "the renamed mailbox has its files");
+    $self->assert_num_equals(2, messages($talk, 'INBOX.Moved'));
+
+    xlog $self, "DELETE by the NFC name removes the NFD mailbox's files";
+    my @passedirs = dirs('user.cassandane.Passe&AwE-');
+    $self->assert(scalar @passedirs, "the NFD mailbox has its files");
+    $talk->_imap_cmd('DELETE', 0, '', 'INBOX.Pass&AOk-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->assert_not_file_test($_, '-e') for @passedirs;
+}

@@ -1,0 +1,40 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+use Encode qw(encode_utf8);
+
+sub test_mboxname_nfd_stored
+    :NoAltNameSpace
+    ($self)
+{
+    my $frontend = $self->{frontend_store}->get_client();
+    $frontend->_imap_cmd('CREATE', 0, '', 'INBOX.Caf&AOk-');
+    $self->assert_str_equals('ok', $frontend->get_last_completion_response());
+
+    xlog $self, "Store INBOX.Café as NFD on the frontend and backend";
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+    );
+
+    $frontend = $self->{frontend_store}->get_client();
+    $frontend->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
+
+    xlog $self, "The frontend finds the NFD mailbox by its NFC name";
+    my $nfc = encode_utf8("INBOX.Caf\x{e9}");
+    $frontend->_imap_cmd('STATUS', 0, 'status', { Quote => $nfc }, ['messages']);
+    $self->assert_str_equals('ok', $frontend->get_last_completion_response());
+
+    $frontend->_imap_cmd('SELECT', 0, '', { Quote => $nfc });
+    $self->assert_str_equals('ok', $frontend->get_last_completion_response());
+    $frontend->unselect();
+
+    $frontend->_imap_cmd('CREATE', 0, '', { Quote => "$nfc.Child" });
+    $self->assert_str_equals('ok', $frontend->get_last_completion_response());
+
+    xlog $self, "The child went under the NFD parent on both servers";
+    for my $instance ($self->{frontend}, $self->{instance}) {
+        my $mboxes = $instance->read_mailboxes_db();
+        $self->assert_not_null($mboxes->{'user.cassandane.Cafe&AwE-.Child'});
+        $self->assert_cmp_deeply([], [grep { /Caf&AOk-/ } keys %$mboxes]);
+    }
+}

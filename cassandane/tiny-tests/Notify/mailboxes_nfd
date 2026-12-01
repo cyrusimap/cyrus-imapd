@@ -1,0 +1,41 @@
+#!perl
+use Cassandane::Tiny;
+
+# NOTIFY SET finds a mailbox stored with a name that isn't NFC by its NFC name
+sub test_mailboxes_nfd
+    :needs_component_idled :NoAltNameSpace
+    ($self)
+{
+    $self->{instance}->add_start(name => 'idled', argv => [ 'idled' ]);
+    $self->{instance}->start();
+
+    my $svc = $self->{instance}->get_service('imap');
+    my $store = $svc->create_store();
+    my $talk = $store->get_client();
+    my $othertalk = $svc->create_store()->get_client();
+
+    $talk->_imap_cmd('CREATE', 0, '', 'INBOX.Caf&AOk-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->rename_mailboxes(
+        'user.cassandane.Caf&AOk-' => 'user.cassandane.Cafe&AwE-',
+    );
+
+    xlog $self, "NOTIFY SET the mailbox by its NFC name";
+    $talk->_imap_cmd('NOTIFY', 0, 'STATUS', 'SET', 'STATUS',
+                     '(MAILBOXES INBOX.Caf&AOk- (MessageNew MessageExpunge))');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    my @status = values %{$talk->get_response_code('status')};
+    $self->assert_num_equals(1, scalar @status);
+    $self->assert_num_equals(0, $status[0]{messages});
+
+    xlog $self, "A new message in it is notified";
+    $othertalk->_imap_cmd('APPEND', 0, '', 'INBOX.Cafe&AwE-',
+                          { Literal => "Subject: foo\r\n\r\nfoo\r\n" });
+    $self->assert_str_equals('ok', $othertalk->get_last_completion_response());
+
+    $self->assert($store->idle_response('STATUS', 3),
+                  "received an unsolicited response");
+    @status = values %{$talk->get_response_code('status')};
+    $self->assert_num_equals(1, scalar @status);
+    $self->assert_num_equals(1, $status[0]{messages});
+}
