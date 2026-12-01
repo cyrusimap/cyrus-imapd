@@ -40,6 +40,19 @@ sub test_mboxname_nfd_twins
     $self->assert_num_equals(0, messages_in($talk, $nfc));
     $self->assert_num_equals(1, messages_in($talk, $nfd));
 
+    xlog $self, "SETMETADATA by the NFD name sets only the NFD twin";
+    $talk->_imap_cmd('SETMETADATA', 0, '', $nfd,
+                     ['/private/comment', { Quote => 'nfd' }]);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    for my $twin ([$nfc, undef], [$nfd, 'nfd']) {
+        my @metadata;
+        $talk->_imap_cmd('GETMETADATA', 0,
+                         { metadata => sub ($, $data) { @metadata = @$data } },
+                         $twin->[0], '/private/comment');
+        $self->assert_cmp_deeply([ignore(), ['/private/comment', $twin->[1]]],
+                                 \@metadata);
+    }
+
     xlog $self, "DELETE by the NFD name deletes only the NFD twin";
     $talk->_imap_cmd('DELETE', 0, '', $nfd);
     $self->assert_str_equals('ok', $talk->get_last_completion_response());

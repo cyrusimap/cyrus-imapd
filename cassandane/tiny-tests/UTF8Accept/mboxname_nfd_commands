@@ -57,6 +57,17 @@ sub test_mboxname_nfd_commands
     my %rights = @acl[1 .. $#acl];
     $self->assert_str_equals('lr', $rights{anyone});
 
+    xlog $self, "SETMETADATA and GETMETADATA by either form reach the same mailbox";
+    $talk->_imap_cmd('SETMETADATA', 0, '', $nfc, ['/private/comment', { Quote => 'nfd' }]);
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    my @metadata;
+    $talk->_imap_cmd('GETMETADATA', 0,
+                     { metadata => sub ($, $data) { @metadata = @$data } },
+                     $nfd, '/private/comment');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $self->assert_cmp_deeply([ignore(), ['/private/comment', 'nfd']],
+                             \@metadata);
+
     xlog $self, "GETQUOTAROOT finds a mailbox stored as NFD by its NFC name";
     $talk->_imap_cmd('GETQUOTAROOT', 0, '', $nfc);
     $self->assert_str_equals('ok', $talk->get_last_completion_response());

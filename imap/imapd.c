@@ -551,7 +551,7 @@ static void cmd_compress(char *tag, char *alg);
 static void cmd_getannotation(const char* tag, char *mboxpat);
 static void cmd_getmetadata(const char* tag);
 static void cmd_setannotation(const char* tag, char *mboxpat);
-static void cmd_setmetadata(const char* tag, char *mboxpat);
+static void cmd_setmetadata(const char* tag, char *mboxname);
 static void cmd_xrunannotator(const char *tag, const char *sequence,
                               int usinguid);
 static void cmd_xwarmup(const char *tag);
@@ -11654,7 +11654,7 @@ static void cmd_setannotation(const char *tag, char *mboxpat)
  *
  * The command has been parsed up to the entry-att list
  */
-static void cmd_setmetadata(const char *tag, char *mboxpat)
+static void cmd_setmetadata(const char *tag, char *mboxname)
 {
     int c, r = 0;
     struct entryattlist *entryatts = NULL;
@@ -11680,7 +11680,7 @@ static void cmd_setmetadata(const char *tag, char *mboxpat)
     annotate_state_set_auth(astate, imapd_userisadmin,
                             imapd_userid, imapd_authstate);
     if (!r) {
-        if (!*mboxpat) {
+        if (!*mboxname) {
             r = annotate_state_set_server(astate);
             if (!r)
                 r = annotate_state_store(astate, entryatts);
@@ -11688,7 +11688,11 @@ static void cmd_setmetadata(const char *tag, char *mboxpat)
         else {
             struct annot_store_rock arock;
             arock.entryatts = entryatts;
-            r = apply_mailbox_pattern(astate, mboxpat, annot_store_cb, &arock);
+            /* RFC 5464 takes a mailbox name, not a pattern */
+            strarray_t mboxes = STRARRAY_INITIALIZER;
+            strarray_append(&mboxes, mboxname);
+            r = apply_mailbox_array(astate, &mboxes, annot_store_cb, &arock);
+            strarray_fini(&mboxes);
         }
     }
     if (!r)

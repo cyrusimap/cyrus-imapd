@@ -12,6 +12,9 @@ name.  New mailbox names
 may no longer contain C1 control characters, U+2028, U+2029 or unpaired
 surrogates.
 
+SETMETADATA now takes a mailbox name, as RFC 5464 specifies, not a
+pattern: "*" and "%" in it no longer match other mailboxes.
+
 SEARCH FROM, TO, CC and BCC with a domain in Unicode now also find
 addresses whose domain is written as A-labels ("xn--"), as Xapian-indexed
 searches already did.  FETCH ENVELOPE shows such domains in Unicode to a
