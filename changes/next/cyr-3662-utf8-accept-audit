@@ -6,7 +6,9 @@ quoted strings and atoms with BAD (RFC 9755).  Every command now finds a
 mailbox by any Unicode normalization form of its name, not just CREATE,
 SELECT, DELETE and RENAME, and clients that haven't enabled UTF-8 get the
 same.  This includes a mailbox that an older client created with a name
-that isn't NFC.  A new mailbox always gets an NFC name.  New mailbox names
+that isn't NFC, which LIST and LSUB patterns now also match in either
+form, and which JMAP now names in NFC.  A new mailbox always gets an NFC
+name.  New mailbox names
 may no longer contain C1 control characters, U+2028, U+2029 or unpaired
 surrogates.
 
