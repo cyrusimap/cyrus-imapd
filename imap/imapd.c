@@ -4415,32 +4415,20 @@ static int append_catenate(const char *tag, FILE *f, const char *cur_name,
 
 static char *normalize_mboxname(char *name, struct listargs *listargs)
 {
-    char *nfc_name = charset_utf8_normalize(name);
+    char *normalized =
+        mboxname_normalize_external(name, &imapd_namespace, imapd_userid);
 
-    /* not UTF-8: leave it for mailbox name validation to reject */
-    if (!nfc_name) return name;
-
-    if (strcmp(nfc_name, name)) {
-        /* a mailbox stored under the name as sent keeps that name */
-        if (mboxname_is_stored_unnormalized(name,
-                                            &imapd_namespace,
-                                            imapd_userid))
-        {
-            free(nfc_name);
-            return name;
-        }
-
-        if (listargs) {
-            /* Setup to emit LIST response with OLDNAME */
-            strarray_append(&listargs->pat, nfc_name);
-            listargs->denormalized = name;
-        }
-        return nfc_name;
+    if (!normalized) {
+        return name;
     }
 
-    free(nfc_name);
+    if (listargs) {
+        /* Setup to emit LIST response with OLDNAME */
+        strarray_append(&listargs->pat, normalized);
+        listargs->denormalized = name;
+    }
 
-    return name;
+    return normalized;
 }
 
 /* If an APPEND is proxied from another server,

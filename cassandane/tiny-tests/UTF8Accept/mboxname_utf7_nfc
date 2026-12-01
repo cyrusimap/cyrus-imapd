@@ -1,0 +1,24 @@
+#!perl
+use Cassandane::Tiny;
+use utf8;
+
+sub test_mboxname_utf7_nfc
+    :NoAltNameSpace
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+
+    xlog $self, "CREATE over IMAP UTF-7 gives an NFD name its NFC form";
+    $talk->_imap_cmd('CREATE', 0, '', 'INBOX.Cafe&AwE-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    my @names = map { $_->[2] } @{$talk->list('', 'INBOX.*')};
+    $self->assert_cmp_deeply(["INBOX.Caf\x{e9}"], \@names);
+
+    xlog $self, "The NFD name still finds the mailbox";
+    $talk->_imap_cmd('SELECT', 0, '', 'INBOX.Cafe&AwE-');
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $talk->_imap_cmd('CREATE', 0, '', 'INBOX.Cafe&AwE-');
+    $self->assert_str_equals('no', $talk->get_last_completion_response());
+}
