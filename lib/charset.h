@@ -91,6 +91,15 @@ extern char *charset_utf8_normalize(const char *s);
  */
 extern char *charset_utf8_normalize_nfkc(const char *s);
 
+/**
+ * Normalize a UTF-8 string to Unicode NFD.
+ *
+ * @param s the zero-terminated UTF-8 string
+ * @return the normalized string, to be freed by the caller, or NULL
+ *         if s is not valid UTF-8
+ */
+extern char *charset_utf8_normalize_nfd(const char *s);
+
 extern charset_t charset_lookupname(const char *name);
 extern charset_t charset_lookupnumid(int id);
 extern void charset_free(charset_t *charset);
