@@ -80,7 +80,7 @@ sub test_mboxname_nfd_stored
         ["INBOX.Pe\x{300}re", 'INBOX.Renamed', 'INBOX.Renamed.Child'],
         \@names);
 
-    xlog $self, "IMAP4rev2 SELECT by the NFC name lists the NFD name";
+    xlog $self, "IMAP4rev2 SELECT by the NFC name lists it, with no OLDNAME";
     $talk->_imap_cmd('ENABLE', 0, 'enabled', 'IMAP4rev2');
     my @lists;
     my %handlers = (list => sub { push @lists, $_[1] });
@@ -89,16 +89,16 @@ sub test_mboxname_nfd_stored
                      { Quote => encode_utf8("INBOX.P\x{e8}re") });
     $self->assert_str_equals('ok', $talk->get_last_completion_response());
     $self->assert_cmp_deeply(
-        [[ ignore(), ignore(), encode_utf8("INBOX.Pe\x{300}re"),
-           [ 'OLDNAME', [ encode_utf8("INBOX.P\x{e8}re") ] ] ]],
+        [[ ignore(), ignore(), encode_utf8("INBOX.P\x{e8}re") ]],
         \@lists);
 
-    xlog $self, "IMAP4rev2 SELECT by the stored name has no OLDNAME";
+    xlog $self, "IMAP4rev2 SELECT by the stored NFD name lists the NFC name";
     @lists = ();
     $talk->_imap_cmd('SELECT', 0, \%handlers,
                      { Quote => encode_utf8("INBOX.Pe\x{300}re") });
     $self->assert_str_equals('ok', $talk->get_last_completion_response());
     $self->assert_cmp_deeply(
-        [[ ignore(), ignore(), encode_utf8("INBOX.Pe\x{300}re") ]],
+        [[ ignore(), ignore(), encode_utf8("INBOX.P\x{e8}re"),
+           [ 'OLDNAME', [ encode_utf8("INBOX.Pe\x{300}re") ] ] ]],
         \@lists);
 }

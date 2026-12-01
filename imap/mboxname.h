@@ -107,14 +107,15 @@ char *mboxname_from_external_exact(const char *extname,
                                    const char *userid);
 
 /**
- * The external name of the mailbox that extname finds, if it differs
- * from extname only in the normalization form of a box.
+ * The external name by which the mailbox that extname finds is reported,
+ * if it differs from extname only in normalization form.
  *
  * mbname_from_extname() finds a mailbox by any normalization form of
- * its name, and names a new mailbox in NFC (RFC 9755, Section 3).
+ * its name, and names a new mailbox in NFC (RFC 9755, Section 3), and
+ * mbname_extname() reports a UTF-8 name in NFC.
  *
  * @return the name, to be freed by the caller, or NULL if extname
- *         already has the form that mbname_from_extname() uses
+ *         already is the name reported
  */
 char *mboxname_normalize_external(const char *extname,
                                   const struct namespace *ns,

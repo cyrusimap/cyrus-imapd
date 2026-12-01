@@ -39,7 +39,7 @@ sub test_mboxname_nfd_commands
     $talk->_imap_cmd('SUBSCRIBE', 0, '', $nfc);
     $self->assert_str_equals('ok', $talk->get_last_completion_response());
     $talk->_imap_cmd('LSUB', 0, \%lsub_handlers, '', 'INBOX.*');
-    $self->assert_cmp_deeply([encode_utf8("INBOX.Cafe\x{301}")], \@lsub);
+    $self->assert_cmp_deeply([encode_utf8("INBOX.Caf\x{e9}")], \@lsub);
 
     $talk->_imap_cmd('UNSUBSCRIBE', 0, '', $nfd);
     $self->assert_str_equals('ok', $talk->get_last_completion_response());

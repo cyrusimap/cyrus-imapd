@@ -7,7 +7,8 @@ mailbox by any Unicode normalization form of its name, not just CREATE,
 SELECT, DELETE and RENAME, and clients that haven't enabled UTF-8 get the
 same.  This includes a mailbox that an older client created with a name
 that isn't NFC, which LIST and LSUB patterns now also match in either
-form, and which JMAP now names in NFC.  A new mailbox always gets an NFC
+form.  A client that has enabled UTF8=ACCEPT or IMAP4rev2, and JMAP, now
+get every mailbox name in NFC.  A new mailbox always gets an NFC
 name.  New mailbox names
 may no longer contain C1 control characters, U+2028, U+2029 or unpaired
 surrogates.
@@ -43,8 +44,12 @@ keep working, and still replicate.
 An account can have two mailboxes under the same parent whose names
 differ only in normalization form: one created by an older client, the
 other by a client that sent the NFC form of the name.  They look
-identical, and JMAP gives them the same name.  Run "nfdtwins --dry-run"
-to list them, and nfdtwins to rename all but the NFC one of each.
+identical, and UTF-8 IMAP clients and JMAP get the same name for both,
+which reaches only the NFC one.  Run "nfdtwins --dry-run" to list them,
+and nfdtwins to rename all but the NFC one of each.
+
+A client that has enabled UTF8=ACCEPT or IMAP4rev2 sees a mailbox whose
+name isn't NFC renamed to its NFC name once.
 
 
 GitHub issue:

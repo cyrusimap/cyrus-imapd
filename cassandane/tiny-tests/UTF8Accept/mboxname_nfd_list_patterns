@@ -37,12 +37,14 @@ sub test_mboxname_nfd_list_patterns
     $self->assert_cmp_deeply([$nfd[1]], names('LIST', '', 'INBOX.Caf&AOk-.%'));
     $self->assert_cmp_deeply([$nfd[0]], names('LSUB', '', 'INBOX.Caf&AOk-'));
 
-    xlog $self, "UTF-8 patterns in NFC match names stored as NFD";
+    xlog $self, "UTF-8 patterns in either form list names stored as NFD in NFC";
     $talk->_imap_cmd('ENABLE', 0, 'enabled', 'UTF8=ACCEPT');
-    my @nfd_utf8 = map { encode_utf8($_) }
-                   ("INBOX.Cafe\x{301}", "INBOX.Cafe\x{301}.Child");
-    $self->assert_cmp_deeply(\@nfd_utf8,
-        names('LIST', '', { Quote => encode_utf8("INBOX.Caf\x{e9}*") }));
-    $self->assert_cmp_deeply([$nfd_utf8[1]],
-        names('LIST', '', { Quote => encode_utf8("INBOX.Caf\x{e9}.%") }));
+    my @nfc_utf8 = map { encode_utf8($_) }
+                   ("INBOX.Caf\x{e9}", "INBOX.Caf\x{e9}.Child");
+    for my $cafe ("Caf\x{e9}", "Cafe\x{301}") {
+        $self->assert_cmp_deeply(\@nfc_utf8,
+            names('LIST', '', { Quote => encode_utf8("INBOX.$cafe*") }));
+        $self->assert_cmp_deeply([$nfc_utf8[1]],
+            names('LIST', '', { Quote => encode_utf8("INBOX.$cafe.%") }));
+    }
 }

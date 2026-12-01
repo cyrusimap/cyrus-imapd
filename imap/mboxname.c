@@ -759,8 +759,17 @@ EXPORTED char *mboxname_normalize_external(const char *extname,
     mbname_t *mbname = mbname_from_extname(extname, ns, userid);
     char *normalized = NULL;
 
-    if (mbname && mbname->normalized) {
-        normalized = xstrdupnull(mbname_extname(mbname, ns, userid));
+    if (mbname) {
+        char *nfc = charset_utf8_normalize(extname);
+        bool sent_nfc = !nfc || !strcmp(nfc, extname);
+        const char *reported = mbname_extname(mbname, ns, userid);
+
+        if ((mbname->normalized || !sent_nfc) && reported
+            && strcmp(reported, extname))
+        {
+            normalized = xstrdup(reported);
+        }
+        free(nfc);
     }
     mbname_free(&mbname);
 
@@ -1552,6 +1561,17 @@ EXPORTED const char *mbname_extname(const mbname_t *mbname, const struct namespa
         }
 
         charset_free(&cs);
+
+        /* RFC 6855, Section 3: UTF-8 mailbox names are Net-Unicode, but
+         * a mailbox created over IMAP UTF-7 can have a name that isn't
+         * NFC.  A deleted mailbox is found only by its name as stored. */
+        if (!mbname->is_deleted) {
+            char *nfc = charset_utf8_normalize(backdoor->extname);
+            if (nfc) {
+                free(backdoor->extname);
+                backdoor->extname = nfc;
+            }
+        }
     }
 
  done:
