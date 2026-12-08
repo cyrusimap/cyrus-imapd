@@ -1,0 +1,54 @@
+#!/usr/bin/perl
+# SPDX-License-Identifier: BSD-3-Clause-CMU
+# See COPYING file at the root of the distribution for more details.
+
+# A stand-in for Cyrus's notifyd: usage is "notifyd RUNDIR".
+#
+# Cyrus sends each notification as a dlist to RUNDIR/notify, and this collects
+# them.  Each connection to RUNDIR/getnotify is sent everything collected since
+# the last one, as a JSON array, and the collection is emptied.  Runs until SIGTERM.
+
+use v5.28.0;
+use warnings;
+
+use AnyEvent;
+use AnyEvent::Handle;
+use AnyEvent::Socket;
+use FindBin;
+use JSON;
+
+use lib "$FindBin::Bin/../../perl/imap/lib";
+use Cyrus::DList;
+
+my $dir = shift // die "usage: $0 RUNDIR\n";
+
+$0 = "cassandane notifyd $dir";
+
+my $cv = AnyEvent->condvar();
+$SIG{TERM} = sub { $cv->send() };
+
+my @EVENTS;
+tcp_server("unix/", "$dir/notify", sub {
+    my $fh = shift;
+    my $Handle = AnyEvent::Handle->new(
+        fh => $fh,
+    );
+    $Handle->push_read('Cyrus::DList' => 1, sub {
+        my $dlist = $_[1];
+        push @EVENTS, $dlist->as_perl();
+        $Handle->push_write('Cyrus::DList' => scalar(Cyrus::DList->new_kvlist("OK")), 1);
+        $Handle->push_shutdown();
+    });
+});
+
+tcp_server("unix/", "$dir/getnotify", sub {
+    my $fh = shift;
+    my $Handle = AnyEvent::Handle->new(
+        fh => $fh,
+    );
+    $Handle->push_write(json => \@EVENTS);
+    $Handle->push_shutdown();
+    @EVENTS = ();
+});
+
+$cv->recv();

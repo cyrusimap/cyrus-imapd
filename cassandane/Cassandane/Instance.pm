@@ -20,10 +20,6 @@ use POSIX qw(geteuid :signal_h :sys_wait_h :errno_h);
 use DateTime;
 use BSD::Resource;
 use Cwd qw(abs_path getcwd);
-use AnyEvent;
-use AnyEvent::Handle;
-use AnyEvent::Socket;
-use AnyEvent::Util;
 use JSON;
 use HTTP::Daemon;
 use DBI;
@@ -1121,31 +1117,62 @@ sub _close_inherited_fds
     Cassandane::Util::Log::open_syslog();
 }
 
+# Starts notifyd without waiting for it to listen.  Returns a sub that waits,
+# to be called before starting anything that might send notifications.
 sub _start_notifyd
 {
     my ($self) = @_;
 
-    my $basedir = $self->{basedir};
+    my $rundir = "$self->{basedir}/run";
+    my @sockets = map { "$rundir/$_" } qw(notify getnotify);
 
-    my $notifypid = fork();
-    unless ($notifypid) {
-        $SIG{TERM} = sub { POSIX::_exit(0) };
+    # a restarted instance reuses its basedir, so a socket that's already
+    # there doesn't mean this notifyd is listening
+    unlink @sockets;
 
-        _close_inherited_fds();
+    my $notifypid = $self->run_command({
+            cyrus => 0,
+            background => 1,
+        },
+        abs_path('utils/notifyd'),
+        $rundir,
+    );
 
-        # child;
-        $0 = "cassandane notifyd: $basedir";
-        notifyd("$basedir/run");
-        POSIX::_exit(0);
-    }
+    my $reaped = 0;
 
-    xlog "started notifyd for $basedir as $notifypid";
+    xlog "started notifyd for $self->{basedir} as $notifypid";
     push @{$self->{_shutdowncallbacks}}, sub {
         local *__ANON__ = "kill_notifyd";
         my $self = shift;
+        return if $reaped;
         xlog "killing notifyd $notifypid";
         kill(15, $notifypid);
-        waitpid($notifypid, 0);
+        $self->reap_command($notifypid);
+    };
+
+    return sub {
+        my $waitstatus = 0;
+        eval {
+            timed_wait(sub {
+                    $waitstatus = waitpid($notifypid, WNOHANG);
+                    return 1 if $waitstatus != 0;
+                    return !grep { !-S $_ } @sockets;
+                },
+                # it's usually listening within a few milliseconds
+                delay => 0.002,
+                description => "notifyd to listen in $rundir",
+            );
+        };
+
+        return if $waitstatus == 0 && !$@;
+
+        # child process exited, or never started listening
+        if ($waitstatus == 0) {
+            kill(9, $notifypid);
+            waitpid($notifypid, 0);
+        }
+        $reaped = 1;
+        die "notifyd with pid=$notifypid failed to start";
     };
 }
 
@@ -1508,9 +1535,10 @@ sub start
         # XXX conf already contains them, so they'll still run, just
         # XXX cassandane won't know about it.
     }
+    my $await_notifyd = $self->_start_notifyd();
     $self->setup_syslog_replacement();
     $self->_start_smtpd() if $self->{smtpdaemon};
-    $self->_start_notifyd();
+    $await_notifyd->();
     $self->_uncompress_berkeley_crud();
     $self->_start_master();
     $self->{_stopped} = 0;
@@ -2943,46 +2971,6 @@ sub folder_to_deleted_directories
     }
 
     return @res;
-}
-
-sub notifyd
-{
-    my $dir = shift;
-
-    $0 = "cassandane notifyd $dir";
-
-    my @EVENTS;
-    tcp_server("unix/", "$dir/notify", sub {
-        my $fh = shift;
-        my $Handle = AnyEvent::Handle->new(
-            fh => $fh,
-        );
-        $Handle->push_read('Cyrus::DList' => 1, sub {
-            my $dlist = $_[1];
-            my $event = $dlist->as_perl();
-            #xlog "GOT EVENT: " . encode_json($event);
-            push @EVENTS, $event;
-            $Handle->push_write('Cyrus::DList' => scalar(Cyrus::DList->new_kvlist("OK")), 1);
-            $Handle->push_shutdown();
-        });
-    });
-
-    tcp_server("unix/", "$dir/getnotify", sub {
-        my $fh = shift;
-        my $Handle = AnyEvent::Handle->new(
-            fh => $fh,
-        );
-        #xlog "REPLYING EVENTS: " . scalar(@EVENTS);
-        $Handle->push_write(json => \@EVENTS);
-        $Handle->push_shutdown();
-        @EVENTS = ();
-    });
-
-    my $cv = AnyEvent->condvar();
-
-    $SIG{TERM} = sub { $cv->send() };
-
-    $cv->recv();
 }
 
 sub getnotify
