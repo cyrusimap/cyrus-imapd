@@ -3336,6 +3336,11 @@ EXPORTED int mboxlist_renamemailbox(const mbentry_t *mbentry,
         goto dbupdate;
     }
 
+    /* a remote mailbox is renamed on its own server */
+    if (mbentry->mbtype & MBTYPE_REMOTE) {
+        return IMAP_MAILBOX_NOTSUPPORTED;
+    }
+
     /* 1. open mailbox */
     r = mailbox_open_iwl(oldname, &oldmailbox);
     if (r) return r;
