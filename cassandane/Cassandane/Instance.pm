@@ -2087,6 +2087,8 @@ sub stop
     }
     $self->{_shutdowncallbacks} = [];
 
+    local $self->{_syslog_writers_gone} = 1;
+
     # n.b. still need this for testing 2.5
     push @errors, $self->_compress_berkeley_crud();
 
@@ -2941,6 +2943,9 @@ sub setup_syslog_replacement
     $self->{_syslogfh} = IO::File->new($self->{syslog_fname}, 'r');
     $self->{_logfmt_syslogfh} = IO::File->new($self->{syslog_fname}, 'r');
 
+    # syslog_probe has exited, and anything that ran before it was stopped
+    local $self->{_syslog_writers_gone} = 1;
+
     if ($self->{_syslogfh} && $self->{_logfmt_syslogfh}) {
         for my $fh ($self->{_syslogfh}, $self->{_logfmt_syslogfh}) {
             $fh->seek($syslog_start, 0);
@@ -3021,8 +3026,11 @@ sub _read_syslog
         die "error reading $self->{syslog_fname}";
     }
 
-    # hopefully unobtrusively, let busy log finish writing
-    usleep(100_000); # 100ms (0.1s) as us
+    # hopefully unobtrusively, let busy log finish writing.  Our syslog
+    # replacement flushes every line, so once the writers have exited there is
+    # nothing to wait for.
+    usleep(100_000) # 100ms (0.1s) as us
+        unless $self->{_syslog_writers_gone};
     my $logname = $self->{name};
     my @lines = grep { m/$logname/ } $fh->getlines();
     chomp for @lines;
