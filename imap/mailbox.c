@@ -4059,9 +4059,10 @@ static int mailbox_update_sieve(struct mailbox *mailbox,
         struct buf namebuf = BUF_INITIALIZER;
         buf_init_ro_cstr(&namebuf, name);
         if (!sievedir_valid_name(&namebuf)) {
-            xsyslog(LOG_ERR, "invalid sieve script name",
-                    "mailbox=<%s> script=<%s>",
-                    mailbox_name(mailbox), name ? name : "");
+            xsyslog_ev(LOG_WARNING, "sieve.script.name.invalid",
+                       lf_mailbox(mailbox),
+                       lf_u("msg.imapuid", new->uid),
+                       lf_utf8("sieve.script", name));
             r = IMAP_MAILBOX_BADNAME;
             goto done;
         }
