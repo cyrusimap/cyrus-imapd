@@ -1,0 +1,25 @@
+Description:
+
+The unauthenticated /dblookup HTTP endpoint is now a module that must be
+listed in `httpmodules` to be served.  Previously, every httpd served it.
+
+
+Documentation:
+
+The `httpmodules` entry in imapd.conf(5).
+
+
+Config changes:
+
+New "dblookup" value for `httpmodules`.
+
+
+Upgrade instructions:
+
+If anything uses /dblookup, add "dblookup" to `httpmodules` on the httpd that
+serves it, and make sure that httpd is unreachable from untrusted clients.
+
+
+GitHub issue:
+
+None.

@@ -327,6 +327,9 @@ magic(MagicPlus => sub {
 magic(FastMailSharing => sub {
     shift->config_set('fastmailsharing' => 'true');
 });
+magic(NoDBLookup => sub {
+    shift->{_config}->clear_bits('httpmodules', 'dblookup');
+});
 magic(Partition2 => sub {
     shift->config_set('partition-p2' => '@basedir@/data-p2');
 });
