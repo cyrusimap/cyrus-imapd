@@ -1315,12 +1315,24 @@ sub _start_smtpd
         '-p', $port,
     );
 
-    # give the child a moment to actually start up
-    sleep 1;
+    my $listener = Cassandane::GenericListener->new(
+        name => 'fakesmtpd',
+        host => $host,
+        port => $port,
+    );
 
-    # and then make sure it did!
-    my $waitstatus = waitpid($smtppid, WNOHANG);
-    if ($waitstatus == 0) {
+    my $waitstatus = 0;
+    eval {
+        timed_wait(sub {
+                $waitstatus = waitpid($smtppid, WNOHANG);
+                return 1 if $waitstatus != 0;
+                return $listener->is_listening();
+            },
+            description => "fakesmtpd to listen on $smtp_host",
+        );
+    };
+
+    if ($waitstatus == 0 && !$@) {
         xlog "started fakesmtpd as $smtppid";
         push @{$self->{_shutdowncallbacks}}, sub {
             local *__ANON__ = "kill_smtpd";
@@ -1331,7 +1343,11 @@ sub _start_smtpd
         };
     }
     else {
-        # child process already exited, something has gone wrong
+        # child process exited, or never started listening
+        if ($waitstatus == 0) {
+            kill(9, $smtppid);
+            waitpid($smtppid, 0);
+        }
         Cassandane::PortManager::free($port);
         die "fakesmtpd with pid=$smtppid failed to start";
     }
