@@ -5,6 +5,8 @@ package Cassandane::GenericListener;
 use strict;
 use warnings;
 
+use Socket qw(inet_ntoa inet_ntop AF_INET6);
+
 use Cassandane::Util::Log;
 use Cassandane::PortManager;
 
@@ -138,6 +140,147 @@ sub parse_address
     return { host => $host, port => $port };
 }
 
+# On Linux, read the kernel's socket tables directly, rather than running
+# netstat: these checks run several times per test, and forking a large Worker
+# to run netstat each time is a noticeable share of the CPU used by a full run.
+# Elsewhere, there is no /proc/net/tcp, so netstat it is.
+our $USE_PROC_NET = $^O eq 'linux' && -r '/proc/net/tcp';
+
+# Return the sockets of one address family.  A caller that only wants listening
+# sockets must pass listening => 1.
+#
+# Each socket is a hash: address_family, protocol ('tcp' or 'udp'), state
+# ('LISTEN', or some other string), local_addr ('any', 'localhost', or numeric),
+# and local_port (number or, for unix, the bound path).  From /proc, there's
+# also an inode.  From netstat, unless listening was given, there's also a pid
+# and cmd, if we have permission to see them.
+sub _read_sockets
+{
+    my ($af, %only) = @_;
+
+    return _read_netstat($af, %only) if !$USE_PROC_NET;
+    return _read_proc($af, %only);
+}
+
+my %proc_reader = (
+    inet  => sub { _read_proc_inet('inet',  '/proc/net/tcp') },
+    inet6 => sub { _read_proc_inet('inet6', '/proc/net/tcp6') },
+    unix  => \&_read_proc_unix,
+);
+
+sub _read_proc
+{
+    my ($af, %only) = @_;
+    return $proc_reader{$af}->(%only);
+}
+
+my %local_addr_alias = (
+    '0.0.0.0'   => 'any',
+    '127.0.0.1' => 'localhost',
+    '::'        => 'any',
+    '::1'       => 'localhost',
+);
+
+# /proc/net/tcp and tcp6 print addresses as words of hex in host byte order.
+#
+# Sockets with no inode, which no process holds, are left out.  Under a full
+# run the table holds thousands of these in TIME_WAIT, and decoding them all
+# would cost more than running netstat.
+sub _read_proc_inet
+{
+    my ($af, $file) = @_;
+
+    # the kernel may have been booted without IPv6
+    return if $af eq 'inet6' && !-e $file;
+
+    open my $fh, '<', $file
+        or die "Cannot open $file: $!";
+    <$fh>;      # header
+
+    my @sockets;
+    while (my $line = <$fh>)
+    {
+        my @f = split ' ', $line, 11;
+        next if !$f[9];
+
+        my ($hexaddr, $hexport) = split /:/, $f[1];
+        my $addr = $af eq 'inet6'
+            ? inet_ntop(AF_INET6, pack('L4', map { hex } unpack('(A8)4', $hexaddr)))
+            : inet_ntoa(pack('L', hex $hexaddr));
+
+        push @sockets, {
+            address_family => $af,
+            protocol => 'tcp',
+            state => ($f[3] eq '0A' ? 'LISTEN' : $f[3]),
+            local_addr => $local_addr_alias{$addr} // $addr,
+            local_port => hex $hexport,
+            inode => $f[9],
+        };
+    }
+
+    return @sockets;
+}
+
+# Num RefCount Protocol Flags Type St Inode [Path]
+sub _read_proc_unix
+{
+    my $file = '/proc/net/unix';
+
+    open my $fh, '<', $file
+        or die "Cannot open $file: $!";
+    <$fh>;      # header
+
+    my %protocol = ( '0001' => 'tcp', '0002' => 'udp' );
+    my $SO_ACCEPTCON = 0x10000;
+
+    my @sockets;
+    while (my $line = <$fh>)
+    {
+        my @f = split ' ', $line;
+        next unless defined $f[7];
+        next unless $protocol{$f[4]};
+
+        push @sockets, {
+            address_family => 'unix',
+            protocol => $protocol{$f[4]},
+            state => ((hex($f[3]) & $SO_ACCEPTCON) ? 'LISTEN' : $f[5]),
+            local_addr => 'any',
+            local_port => $f[7],
+            inode => $f[6],
+        };
+    }
+
+    return @sockets;
+}
+
+# Map socket inodes to [ pid, command ] by looking through every process's
+# open files.  Processes we can't inspect are skipped, as netstat -p does.
+sub _socket_owners
+{
+    my (%want) = map { $_ => 1 } @_;
+    my %owner;
+
+    foreach my $fddir (glob '/proc/[0-9]*/fd')
+    {
+        my ($pid) = $fddir =~ m{^/proc/([0-9]+)/};
+        opendir my $dh, $fddir or next;
+        foreach my $fd (readdir $dh)
+        {
+            my $link = readlink "$fddir/$fd" // next;
+            my ($inode) = $link =~ m/^socket:\[([0-9]+)\]$/ or next;
+            next unless $want{$inode};
+
+            my $cmd = '';
+            if (open my $comm, '<', "/proc/$pid/comm") {
+                chomp($cmd = <$comm> // '');
+            }
+            $owner{$inode} = [ $pid, $cmd ];
+        }
+    }
+
+    return \%owner;
+}
+
 my %netstat_parse = (
     #     # netstat -ln -Ainet
     #     Active Internet connections (only servers)
@@ -257,6 +400,29 @@ my %netstat_parse = (
     },
 );
 
+sub _read_netstat
+{
+    my ($af, %only) = @_;
+
+    # -l        listening ports only
+    # -n        numeric output
+    # -p        show pid & program, with a warning to stderr on Linux
+    my $cmd = $only{listening} ? 'netstat -l -n' : 'netstat -np 2>/dev/null';
+
+    open my $fh, '-|', $cmd
+        or die "Cannot run netstat: $!";
+
+    my @sockets;
+    while (my $line = <$fh>)
+    {
+        chomp $line;
+        push @sockets, $netstat_parse{$af}->($line, !$only{listening});
+    }
+    close $fh;
+
+    return @sockets;
+}
+
 sub address_family
 {
     my ($self) = @_;
@@ -287,26 +453,14 @@ sub _is_listening_af
 {
     my ($self, $af) = @_;
 
-    my @cmd = (
-        'netstat',
-        '-l',           # listening ports only
-        '-n',           # numeric output
-        );
-    my $parser = $netstat_parse{$af};
-    my $found = 0;
-    open NETSTAT,'-|',@cmd
-        or die "Cannot run netstat to check for service: $!";
-
     my $host = $self->{host};
     $host = 'any' if !defined $host;
     $host = 'localhost' if $host eq '127.0.0.1';
     $host = 'localhost' if $host eq '::1';
 
-    while (<NETSTAT>)
+    my $found = 0;
+    foreach my $ii (_read_sockets($af, listening => 1))
     {
-        chomp;
-        my $ii = $parser->($_, 0);
-        next unless $ii;
         next if ($ii->{protocol} ne 'tcp');
         next if ($ii->{state} ne 'LISTEN');
         next if ($ii->{local_port} ne "$self->{port}");
@@ -314,7 +468,6 @@ sub _is_listening_af
         $found = 1;
         last;
     }
-    close NETSTAT;
 
     xlog "is_listening: service $self->{name} is " .
          "listening on " . $self->address()
@@ -352,32 +505,21 @@ sub kill_processes_on_ports
 
     # We don't care about UNIX sockets here
     # although we probably should
-    my @found;
-    foreach my $af ('inet', 'inet6')
-    {
-        # Silly netstat -p on Linux prints a warning to stderr
-        # -n        numeric output
-        # -p        show pid & program
-        my $cmd = "netstat -np 2>/dev/null";
+    #
+    # Listening sockets aren't checked either.
+    my @found = grep {
+        $portshash{$_->{local_port}} && $_->{state} ne 'LISTEN'
+    } map { _read_sockets($_) } ('inet', 'inet6');
 
-        my $parser = $netstat_parse{$af};
-        open NETSTAT,'-|',$cmd
-            or die "Cannot run netstat to check for stray processes: $!";
+    return 0 if !@found;
 
-        while (<NETSTAT>)
-        {
-            chomp;
-            my $ii = $parser->($_, 1);
-            next unless $ii;
-            next unless $portshash{$ii->{local_port}};
-# xlog "XXX stray socket: " . Data::Dumper::Dumper($ii);
-            next if !defined $ii->{pid};    # we don't have permission,
-                                            # or there is no process,
-                                            # e.g. in TIME_WAIT state
-            push(@found, $ii);
-        }
-        close NETSTAT;
+    if ($USE_PROC_NET) {
+        my $owner = _socket_owners(map { $_->{inode} } @found);
+        $_->@{qw(pid cmd)} = ($owner->{$_->{inode}} // [])->@* for @found;
     }
+
+    # we don't have permission, or there is no process, e.g. in TIME_WAIT state
+    @found = grep { defined $_->{pid} } @found;
 
     foreach my $ii (@found)
     {
