@@ -51,6 +51,9 @@ use Cassandane::BuildInfo;
 use lib '../perl/imap/lib';
 require Cyrus::DList;
 
+# Optional, but makes tests run faster: see _spawn_command
+my $HAVE_FASTSPAWN = eval { require Proc::FastSpawn; 1 };
+
 my $__cached_rootdir;
 my $stamp;
 my $next_unique = 1;
@@ -2261,7 +2264,6 @@ sub _asan_runtime
 # perl_xs   whether the command is perl loading Cyrus XS modules; if
 #           Cyrus was built with ASan, preload its runtime (perl itself
 #           isn't instrumented) and skip leak checks of perl's own heap
-#
 sub run_command
 {
     my ($self, @args) = @_;
@@ -2564,6 +2566,12 @@ sub _fork_command
             return ($pid, $?);
         }
     }
+    elsif (my $pid = $self->_spawn_command($options, \%redirects, @cmd))
+    {
+        xlog "child pid=$pid";
+        $self->_add_child($binary, $pid, $options->{handlers});
+        return ($pid, undef);
+    }
     else
     {
         # No capturing - just plain fork()
@@ -2581,57 +2589,14 @@ sub _fork_command
 
     # child process
 
-    my $cassroot = getcwd();
-    $ENV{CASSANDANE_CYRUS_DESTDIR} = $self->{cyrus_destdir};
-    $ENV{CASSANDANE_CYRUS_PREFIX} = $self->{cyrus_prefix};
-    $ENV{CASSANDANE_PREFIX} = $cassroot;
-    $ENV{CASSANDANE_BASEDIR} = $self->{basedir};
-    $ENV{CASSANDANE_VERBOSE} = 1 if get_verbose();
-    $ENV{PERL5LIB} = join(':', ($cassroot, $self->_cyrus_perl_search_path()));
-    my @preload;
-    # ASan insists its runtime comes first
-    push @preload, $self->_asan_runtime()
-        if $options->{perl_xs} && $self->_asan_runtime();
-    if ($self->{have_syslog_replacement}) {
-        $ENV{CASSANDANE_SYSLOG_FNAME} = abs_path($self->{syslog_fname});
-        push @preload, abs_path('utils/syslog.so');
-    }
-    $ENV{LD_PRELOAD} = join(':', @preload) if @preload;
-    $ENV{PKG_CONFIG_PATH} = $self->{cyrus_destdir}
-                          . $self->{cyrus_prefix}
-                          . "/lib/pkgconfig";
+    my %env = $self->_command_env($options);
+    @ENV{keys %env} = values %env;
 
-#     xlog "\$PERL5LIB is"; map { xlog "    $_"; } split(/:/, $ENV{PERL5LIB});
-
-    # Set up the runtime linker path to find the Cyrus shared libraries
-    #
-    # TODO: on some platforms we need lib64/ not lib/ but it's not
-    # entirely clear how to detect that - we could use readelf -d
-    # on an executable to discover what it thinks it's RPATH ought
-    # to be, then prepend destdir to that.
-    $ENV{LD_LIBRARY_PATH} = join(':', (
-            $self->{cyrus_destdir} . $self->{cyrus_prefix} . "/lib",
-            split(/:/, $ENV{LD_LIBRARY_PATH} || "")
-    ));
-#     xlog "\$LD_LIBRARY_PATH is"; map { xlog "    $_"; } split(/:/, $ENV{LD_LIBRARY_PATH});
-
-    my $cd = $options->{workingdir};
-    $cd = $self->{basedir} . '/conf/cores'
-        unless defined($cd);
+    my $cd = $self->_command_workingdir($options);
     chdir($cd)
         or die "Cannot cd to $cd: $!";
 
-    # ulimit -c ...
-    my $cassini = Cassandane::Cassini->instance();
-    my $coresizelimit = 0 + $cassini->val("cyrus $self->{installation}",
-                                          'coresizelimit', '100');
-    if ($coresizelimit <= 0) {
-        $coresizelimit = RLIM_INFINITY;
-    }
-    else {
-        # convert megabytes to bytes
-        $coresizelimit *= (1024 * 1024);
-    }
+    my $coresizelimit = $self->_core_size_limit();
     xlog "setting core size limit to $coresizelimit";
     setrlimit(RLIMIT_CORE, $coresizelimit, $coresizelimit);
 
@@ -2675,6 +2640,149 @@ sub _fork_command
     # to bypass all that and have the child process actually exit.
     xlog "Cannot run $binary: $!";
     POSIX::_exit(71); # EX_OSERR
+}
+
+# The environment variables a command runs with, beyond those it inherits.
+sub _command_env
+{
+    my ($self, $options) = @_;
+
+    my %env;
+    my $cassroot = getcwd();
+    $env{CASSANDANE_CYRUS_DESTDIR} = $self->{cyrus_destdir};
+    $env{CASSANDANE_CYRUS_PREFIX} = $self->{cyrus_prefix};
+    $env{CASSANDANE_PREFIX} = $cassroot;
+    $env{CASSANDANE_BASEDIR} = $self->{basedir};
+    $env{CASSANDANE_VERBOSE} = 1 if get_verbose();
+    $env{PERL5LIB} = join(':', ($cassroot, $self->_cyrus_perl_search_path()));
+    my @preload;
+    # ASan insists its runtime comes first
+    push @preload, $self->_asan_runtime()
+        if $options->{perl_xs} && $self->_asan_runtime();
+    if ($self->{have_syslog_replacement}) {
+        $env{CASSANDANE_SYSLOG_FNAME} = abs_path($self->{syslog_fname});
+        push @preload, abs_path('utils/syslog.so');
+    }
+    $env{LD_PRELOAD} = join(':', @preload) if @preload;
+    $env{PKG_CONFIG_PATH} = $self->{cyrus_destdir}
+                          . $self->{cyrus_prefix}
+                          . "/lib/pkgconfig";
+
+#     xlog "\$PERL5LIB is"; map { xlog "    $_"; } split(/:/, $env{PERL5LIB});
+
+    # Set up the runtime linker path to find the Cyrus shared libraries
+    #
+    # TODO: on some platforms we need lib64/ not lib/ but it's not
+    # entirely clear how to detect that - we could use readelf -d
+    # on an executable to discover what it thinks it's RPATH ought
+    # to be, then prepend destdir to that.
+    $env{LD_LIBRARY_PATH} = join(':', (
+            $self->{cyrus_destdir} . $self->{cyrus_prefix} . "/lib",
+            split(/:/, $ENV{LD_LIBRARY_PATH} || "")
+    ));
+#     xlog "\$LD_LIBRARY_PATH is"; map { xlog "    $_"; } split(/:/, $env{LD_LIBRARY_PATH});
+
+    return %env;
+}
+
+sub _command_workingdir
+{
+    my ($self, $options) = @_;
+
+    return $options->{workingdir} // $self->{basedir} . '/conf/cores';
+}
+
+# ulimit -c ...
+sub _core_size_limit
+{
+    my ($self) = @_;
+
+    my $cassini = Cassandane::Cassini->instance();
+    my $coresizelimit = 0 + $cassini->val("cyrus $self->{installation}",
+                                          'coresizelimit', '100');
+    if ($coresizelimit <= 0) {
+        $coresizelimit = RLIM_INFINITY;
+    }
+    else {
+        # convert megabytes to bytes
+        $coresizelimit *= (1024 * 1024);
+    }
+    return $coresizelimit;
+}
+
+# Start a command without forking this process.  Workers are large, and
+# copying one only to exec costs several milliseconds a time.  A small shell
+# does the chdir and redirection instead, then execs the command.
+#
+# The command inherits the core size limit, so this process's own soft limit
+# is set first.  The hard limit is left alone: once lowered, it can't be raised
+# again.
+#
+# Returns the pid.  Returns nothing if Proc::FastSpawn isn't installed, or if
+# the command can't be executed.  The caller should fork instead, which reports
+# the latter failure in its own way.
+sub _spawn_command
+{
+    my ($self, $options, $redirects, @cmd) = @_;
+
+    return if !$HAVE_FASTSPAWN;
+
+    # If the shell's exec fails, it exits 126 or 127 with its own message,
+    # where a forked child would exit 71 after logging why.  Tests check for
+    # the latter, so leave a command that can't run to the fork path.
+    return if !_is_executable($cmd[0]);
+
+    # setrlimit fails if the soft limit is above the hard one
+    my (undef, $hard) = getrlimit(RLIMIT_CORE);
+    my $soft = $self->_core_size_limit();
+    $soft = $hard
+        if $hard != RLIM_INFINITY
+        && ($soft == RLIM_INFINITY || $soft > $hard);
+    setrlimit(RLIMIT_CORE, $soft, $hard);
+
+    # The command gets exactly this environment and nothing inherited, so it
+    # has to be the whole of %ENV plus the command's own settings.
+    my %env = (%ENV, $self->_command_env($options));
+    my @envp = map { "$_=" . ($env{$_} // '') } sort keys %env;
+
+    # The script never contains a path or an argument, so nothing needs
+    # quoting.  They follow it as positional parameters: the working
+    # directory, then one path for each redirect, then the command.  Each
+    # step uses "$1" and shifts it off, so what's left in "$@" at the end is
+    # the command.  Exit 71 (EX_OSERR) is what a forked child exits with when
+    # it can't set itself up.
+    my @args = ($self->_command_workingdir($options));
+    my $script = 'cd "$1" || exit 71; shift;';
+    for my $r ([ stdin => '<' ], [ stdout => '>' ], [ stderr => '2>' ])
+    {
+        my ($name, $op) = @$r;
+        next if !defined $redirects->{$name};
+        push @args, $redirects->{$name};
+        $script .= qq{ exec $op"\$1" || exit 71; shift;};
+    }
+    $script .= ' exec "$@"';
+
+    # Perl's fork flushes every output buffer first, but spawn doesn't.  Without
+    # this, a test that writes a file and runs a command on it before closing it
+    # would pass or fail depending on whether Proc::FastSpawn is installed.
+    # Perl also flushes them all before trying to exec, even if that then fails.
+    { no warnings 'exec'; exec { '' } ''; }
+
+    # With sh -c, the first argument after the script becomes $0, not $1
+    my $pid = Proc::FastSpawn::spawn('/bin/sh',
+        [ 'sh', '-c', $script, 'sh', @args, @cmd ],
+        \@envp);
+    die "Cannot spawn $cmd[0]: $!" if !$pid;
+
+    return $pid;
+}
+
+sub _is_executable
+{
+    my ($cmd) = @_;
+
+    return -f $cmd && -x _ if $cmd =~ m{/};
+    return scalar grep { -f "$_/$cmd" && -x _ } split /:/, $ENV{PATH} // '';
 }
 
 sub _handle_wait_status
