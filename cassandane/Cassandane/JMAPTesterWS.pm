@@ -1,13 +1,6 @@
 package Cassandane::JMAPTesterWS;
 use Moo;
 
-# Ugh. We must load AnyEvent::Loop before JMAP::Tester::WebSocket,
-# otherwise AnyEvent in Cassandane::Instance::notifyd will use
-# AnyEvent::Impl::IOAsync which is ... not actually running (except
-# when ::WebSocket makes a request) ... which will make the perl
-# notifyd process hang and lock up the tests
-require AnyEvent::Loop;
-
 extends 'JMAP::Tester::WebSocket';
 
 use experimental 'signatures';
