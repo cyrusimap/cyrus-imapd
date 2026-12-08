@@ -6,8 +6,9 @@ use warnings;
 
 use experimental 'signatures';
 
-use File::Temp qw(tempdir);
+use File::Temp qw(tempdir tempfile);
 use Getopt::Long::Descriptive;
+use POSIX ();
 
 # filled in by configure
 my $top_srcdir = "@abs_top_srcdir@";
@@ -18,6 +19,8 @@ my ($opt, $usage) = describe_options(
     [ 'tmpdir|t=s',  'working directories will be created under this path' ],
     [],
     [ 'discrete|d',  'run each test in its own process' ],
+    [ 'jobs|j=i',    'with --discrete, run this many tests at once',
+                     { default => 1 } ],
     [ 'valgrind|g',  'run tests under valgrind' ],
     [ 'verbose|v',   'run tests verbosely' ],
     [ 'help',        'show usage message and exit' ],
@@ -79,44 +82,75 @@ sub run_discrete (@tests)
     my $interrupted = 0;
     local $SIG{INT} = sub { $interrupted = 1 };
 
+    # each test's valgrind output is collected in a file and printed when the
+    # test finishes, so output from tests running at once isn't interleaved
+    STDOUT->autoflush(1);
+
+    my %running;
     my $ran = 0;
     my $failed = 0;
-    foreach my $test (@tests) {
-        last if $interrupted;
 
-        # shell redirection order is significant:
-        # - silence cunit/unit's stdout and stderr
-        # - redirect valgrind's error output to stderr
-        my $cmd = join q{ }, $maybe_vg,
-                             "$top_builddir/cunit/unit",
-                             $test,
-                             '>/dev/null',
-                             '3>&2',
-                             '2>/dev/null';
+    my $reap = sub {
+        my $pid = waitpid(-1, 0);
+        my $r = $?;
+        my $job = delete $running{$pid} or return;
 
-        setup_workdir();
-        my $r = system $cmd;
-        # SIGINT is ignored by perl while system executes, so to reliably catch
-        # interrupts, we must also check if the command was interrupted
+        if (open my $log, '<', $job->{vglog}) {
+            print STDERR <$log>;
+        }
+        unlink $job->{vglog};
+
+        # a test can be interrupted without SIGINT reaching this process, so
+        # check how the test ended, too
         if (($r & 127) == 2) {
             $interrupted = 1;
         }
         $r >>= 8;
-        leave_workdir();
         $ran ++;
 
         if ($r) {
             $failed ++;
-            print "[FAILED] $test\n";
+            print "[FAILED] $job->{test}\n";
         }
         elsif ($interrupted) {
             $ran --;
-            print "[ INTR ] $test\n";
+            print "[ INTR ] $job->{test}\n";
         }
         else {
-            print "[  OK  ] $test\n";
+            print "[  OK  ] $job->{test}\n";
         }
+    };
+
+    foreach my $test (@tests) {
+        last if $interrupted;
+
+        $reap->() while keys %running >= $opt->jobs;
+        last if $interrupted;
+
+        my (undef, $vglog) = tempfile("cyrus-cunit-vg-XXXXXX", DIR => $tmpdir);
+
+        # shell redirection order is significant:
+        # - silence cunit/unit's stdout and stderr
+        # - redirect valgrind's error output to the log
+        my $cmd = join q{ }, $maybe_vg,
+                             "$top_builddir/cunit/unit",
+                             $test,
+                             '>/dev/null',
+                             "3>$vglog",
+                             '2>/dev/null';
+
+        # make the workdir here, not in the child, so it's removed at our exit
+        setup_workdir();
+        my $pid = fork // die "fork: $!";
+        if (!$pid) {
+            exec('/bin/sh', '-c', $cmd) or POSIX::_exit(127);
+        }
+        leave_workdir();
+
+        $running{$pid} = { test => $test, vglog => $vglog };
     }
+
+    $reap->() while %running;
 
     print "$failed/$ran tests failed\n";
 

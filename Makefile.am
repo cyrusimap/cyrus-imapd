@@ -742,8 +742,8 @@ check-local: cunit/run lint-logfmt-keys
 # succeed with `make check` but fail with `make check-discrete`, or
 # vice-versa, some state is leaking between tests!
 check-discrete: cunit/run cunit/unit
-	@echo "Running unit tests, one at a time"
-	$(PERL) cunit/run --discrete --tmpdir=$(CYRUS_CUNIT_TMPDIR)
+	@echo "Running unit tests, each in its own process"
+	$(PERL) cunit/run --discrete --jobs=$${JOBS:-1} --tmpdir=$(CYRUS_CUNIT_TMPDIR)
 
 # Fast perl runner for cunit in parallel
 # (n.b. does not support Valgrind)
@@ -760,8 +760,8 @@ check-%: cunit/run cunit/unit
 
 # As per check-discrete, with named suites or tests
 check-discrete-%: cunit/run cunit/unit
-	@echo "Running unit tests for $*, one at a time"
-	$(PERL) cunit/run --discrete --tmpdir=$(CYRUS_CUNIT_TMPDIR) $*
+	@echo "Running unit tests for $*, each in its own process"
+	$(PERL) cunit/run --discrete --jobs=$${JOBS:-1} --tmpdir=$(CYRUS_CUNIT_TMPDIR) $*
 
 endif # CUNIT
 
