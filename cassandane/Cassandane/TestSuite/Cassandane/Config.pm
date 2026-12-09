@@ -29,16 +29,30 @@ sub test_default
     my $c2 = Cassandane::Config->default();
     $self->assert(defined $c2);
     $self->assert($c2 eq $c);
-    $self->assert(!defined $c->get('hello'));
-    $self->assert(!defined $c2->get('hello'));
 
-    $c->set(hello => 'world');
-    $self->assert($c->get('hello') eq 'world');
-    $self->assert($c2->get('hello') eq 'world');
-
-    $c->set(hello => undef);
+    # Every test's config is a clone of the default, so it can't be changed
+    $self->assert_frozen($c, set => hello => 'world');
+    $self->assert_frozen($c, set_if_undef => hello => 'world');
+    $self->assert_frozen($c, set_bits => httpmodules => 'jmap');
+    $self->assert_frozen($c, clear_bits => httpmodules => 'jmap');
+    $self->assert_frozen($c, clear_all_bits => 'httpmodules');
+    $self->assert_frozen($c, set_variables => hello => 'world');
     $self->assert(!defined $c->get('hello'));
-    $self->assert(!defined $c2->get('hello'));
+
+    # but a clone of it can
+    my $clone = $c->clone();
+    $clone->set(hello => 'world');
+    $self->assert_str_equals('world', $clone->get('hello'));
+    $self->assert(!defined $c->get('hello'));
+}
+
+# Calling $method on $config with @args must fail because it's frozen
+sub assert_frozen
+{
+    my ($self, $config, $method, @args) = @_;
+
+    eval { $config->$method(@args) };
+    $self->assert_matches(qr{can't change a frozen Cassandane::Config}, $@);
 }
 
 sub test_clone

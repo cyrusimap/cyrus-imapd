@@ -5,6 +5,7 @@ package Cassandane::Config;
 use strict;
 use warnings;
 
+use Carp ();
 use Cassandane::Cassini;
 use Cassandane::Config::Bitfields;
 use Cassandane::Util::Log;
@@ -19,6 +20,7 @@ sub new
         parent => undef,
         variables => {},
         params => {},
+        frozen => 0,
     };
 
     bless $self, $class;
@@ -73,6 +75,10 @@ sub default
         );
         my $defs = Cassandane::Cassini->instance()->get_section('config');
         $default->set(%$defs);
+
+        # Every test's config is a clone of this one, so a change to it would
+        # carry over into every later test run by the same process.
+        $default->{frozen} = 1;
     }
 
     return $default;
@@ -87,6 +93,14 @@ sub clone
     return $child;
 }
 
+sub _assert_mutable
+{
+    my ($self) = @_;
+
+    Carp::croak("can't change a frozen Cassandane::Config; change a clone")
+        if $self->{frozen};
+}
+
 sub _explode_bit_string
 {
     my ($s) = @_;
@@ -96,6 +110,7 @@ sub _explode_bit_string
 sub set
 {
     my ($self, %nv) = @_;
+    $self->_assert_mutable();
     while (my ($n, $v) = each %nv)
     {
         if (is_bitfield($n)) {
@@ -121,6 +136,7 @@ sub set
 sub set_if_undef
 {
     my ($self, %nv) = @_;
+    $self->_assert_mutable();
 
     while (my ($n, $v) = each %nv) {
         if (is_bitfield($n)) {
@@ -139,6 +155,7 @@ sub set_if_undef
 sub set_bits
 {
     my ($self, $name, @bits) = @_;
+    $self->_assert_mutable();
 
     die "$name is not a bitfield option" if not is_bitfield($name);
 
@@ -158,6 +175,7 @@ sub set_bits
 sub clear_bits
 {
     my ($self, $name, @bits) = @_;
+    $self->_assert_mutable();
 
     die "$name is not a bitfield option" if not is_bitfield($name);
 
@@ -177,6 +195,7 @@ sub clear_bits
 sub clear_all_bits
 {
     my ($self, $name) = @_;
+    $self->_assert_mutable();
 
     die "$name is not a bitfield option" if not is_bitfield($name);
 
@@ -250,6 +269,7 @@ sub get_bool
 sub set_variables
 {
     my ($self, %nv) = @_;
+    $self->_assert_mutable();
     while (my ($n, $v) = each %nv)
     {
         $self->{variables}->{$n} = $v;
