@@ -74,6 +74,10 @@ EXPORTED int imparse_astring(char **s, char **retval)
             c = *(*s)++;
             if (c == '\\') {
                 c = *(*s)++;
+                if (c == '\0') {
+                    *retval = NULL;
+                    return EOF;
+                }
             }
             else if (c == '\"') {
                 *d = '\0';
