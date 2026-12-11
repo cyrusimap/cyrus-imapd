@@ -336,13 +336,16 @@ EXPORTED FILE *append_newstage_full(const char *mailboxname, time_t internaldate
         f = fopen(stagefile, "w+");
     }
     if (!f) {
-        if (mkdir(stagedir, 0755) != 0) {
-            xsyslog_ev(LOG_ERR, "append.stage.dir.create.failed",
-                       lf_s("append.stage.dir", stagedir));
-        } else {
+        if (mkdir(stagedir, 0755) == 0) {
             xsyslog_ev(LOG_NOTICE, "append.stage.dir.created",
                        lf_s("append.stage.dir", stagedir));
             f = fopen(stagefile, "w+");
+        } else if (errno == EEXIST) {
+            /* a concurrent append created the directory first */
+            f = fopen(stagefile, "w+");
+        } else {
+            xsyslog_ev(LOG_ERR, "append.stage.dir.create.failed",
+                       lf_s("append.stage.dir", stagedir));
         }
     }
     if (!f) {
@@ -1030,13 +1033,16 @@ EXPORTED int append_fromstage_full(struct appendstate *as, struct body **body,
 
             /* XXX check errors */
             mboxlist_findstage(mailbox_name(mailbox), stagedir, sizeof(stagedir));
-            if (mkdir(stagedir, 0755) != 0) {
-                xsyslog_ev(LOG_ERR, "append.stage.dir.create.failed",
-                           lf_s("append.stage.dir", stagedir));
-            } else {
+            if (mkdir(stagedir, 0755) == 0) {
                 xsyslog_ev(LOG_NOTICE, "append.stage.dir.created",
                            lf_s("append.stage.dir", stagedir));
                 r = cyrus_copyfile(stage->parts.data[0], stagefile, COPYFILE_NODIRSYNC);
+            } else if (errno == EEXIST) {
+                /* a concurrent append created the directory first */
+                r = cyrus_copyfile(stage->parts.data[0], stagefile, COPYFILE_NODIRSYNC);
+            } else {
+                xsyslog_ev(LOG_ERR, "append.stage.dir.create.failed",
+                           lf_s("append.stage.dir", stagedir));
             }
         }
         if (r) {
