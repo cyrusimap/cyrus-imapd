@@ -1,0 +1,111 @@
+#!perl
+use Cassandane::Tiny;
+
+# RFC 8887, Section 4.3.5.2: a WebSocketPushEnable whose dataTypes is null
+# (or absent) enables push for all supported data types.
+
+sub test_websocket_push_enable_null_datatypes
+    :JMAPExtensions :NoAltNameSpace
+    :needs_dependency_wslay
+    ($self)
+{
+    eval {
+        require IO::Select;
+        require IO::Socket::INET;
+        require MIME::Base64;
+        require Protocol::WebSocket::Frame;
+        1;
+    } or do {
+        xlog $self, "Protocol::WebSocket not available; skipping";
+        return;
+    };
+
+    my $http = $self->{instance}->get_service("http");
+
+    my $push_enable = sub ($req) {
+        my $sock = IO::Socket::INET->new(
+            PeerHost => $http->host(),
+            PeerPort => $http->port(),
+        ) or die "can't connect: $@";
+
+        my $auth = MIME::Base64::encode_base64('cassandane:pass', '');
+        my $key = MIME::Base64::encode_base64(join('', map { chr(int(rand(256))) } 1..16), '');
+
+        $sock->print("GET /jmap/ws/ HTTP/1.1\r\n"
+                     . "Host: " . $http->host() . ":" . $http->port() . "\r\n"
+                     . "Upgrade: websocket\r\n"
+                     . "Connection: Upgrade\r\n"
+                     . "Sec-WebSocket-Key: $key\r\n"
+                     . "Sec-WebSocket-Version: 13\r\n"
+                     . "Sec-WebSocket-Protocol: jmap\r\n"
+                     . "Authorization: Basic $auth\r\n"
+                     . "\r\n");
+
+        my $select = IO::Select->new($sock);
+        my $buf = '';
+        my $fill = sub {
+            return 0 if !$select->can_read(5);
+            return $sock->sysread($buf, 4096, length $buf);
+        };
+
+        while ($buf !~ /\r\n\r\n/) {
+            $fill->() or die "no response to the upgrade request";
+        }
+        $buf =~ s/\A(.*?)\r\n\r\n//s;
+        $self->assert_matches(qr{\AHTTP/1\.1 101 }, $1);
+
+        $sock->print(Protocol::WebSocket::Frame->new(
+            buffer => encode_json($req),
+            masked => 1,
+        )->to_bytes);
+
+        my $frame = Protocol::WebSocket::Frame->new;
+        $frame->append($buf);
+
+        my $message;
+        until (defined($message = $frame->next_bytes)) {
+            $buf = '';
+            $fill->() or last;
+            $frame->append($buf);
+        }
+
+        $sock->close();
+
+        return $message ? decode_json($message) : undef;
+    };
+
+    # pushState makes the server send the current states right away
+    # instead of at the next poll
+
+    xlog $self, "dataTypes is null";
+    my $data = $push_enable->({
+        '@type'   => 'WebSocketPushEnable',
+        dataTypes => undef,
+        pushState => '0',
+    });
+    $self->assert_not_null($data);
+    $self->assert_str_equals('StateChange', $data->{'@type'});
+    $self->assert_not_null($data->{changed}{cassandane}{Mailbox});
+    $self->assert_not_null($data->{changed}{cassandane}{Email});
+
+    xlog $self, "dataTypes is absent";
+    $data = $push_enable->({
+        '@type'   => 'WebSocketPushEnable',
+        pushState => '0',
+    });
+    $self->assert_not_null($data);
+    $self->assert_str_equals('StateChange', $data->{'@type'});
+    $self->assert_not_null($data->{changed}{cassandane}{Mailbox});
+    $self->assert_not_null($data->{changed}{cassandane}{Email});
+
+    xlog $self, "dataTypes lists the types";
+    $data = $push_enable->({
+        '@type'   => 'WebSocketPushEnable',
+        dataTypes => [ 'Mailbox' ],
+        pushState => '0',
+    });
+    $self->assert_not_null($data);
+    $self->assert_str_equals('StateChange', $data->{'@type'});
+    $self->assert_cmp_deeply([ 'Mailbox' ],
+                             [ keys $data->{changed}{cassandane}->%* ]);
+}
