@@ -1469,7 +1469,11 @@ static void ws_push_enable(struct transaction_t *txn, json_t *req)
                lf_b("jmap.push.active", jpush != NULL),
                lf_zu("jmap.push.datatypes", json_array_size(jtypes)));
 
-    if (!json_array_size(jtypes)) {
+    if (!jtypes || json_is_null(jtypes)) {
+        /* RFC 8887, Section 4.3.5.2: null means all supported types */
+        strarray_append(&types, "*");
+    }
+    else if (!json_array_size(jtypes)) {
         jmap_push_done(txn);
         return;
     }
