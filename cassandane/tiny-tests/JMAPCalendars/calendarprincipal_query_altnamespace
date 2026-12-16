@@ -1,0 +1,59 @@
+#!perl
+use Cassandane::Tiny;
+
+# A sharee must find the principal of the sharer when altnamespace is on.
+sub test_calendarprincipal_query_altnamespace
+    :min_version_3_3 :AltNamespace
+    ($self)
+{
+    my $jmap = $self->default_user->jmap;
+
+    my $admin = $self->{adminstore}->get_client();
+
+    $admin->create("user.manifold");
+    my $manifold_user = $self->{instance}->create_user_without_setup('manifold');
+    my $manjmap = $manifold_user->jmap;
+    $manjmap->DefaultUsing([
+        'urn:ietf:params:jmap:core',
+        'urn:ietf:params:jmap:calendars',
+        'urn:ietf:params:jmap:principals',
+        'https://cyrusimap.org/ns/jmap/calendars',
+    ]);
+
+    my $res = $manjmap->CallMethods([
+        ['Calendar/get', { properties => ['id'] }, 'R1'],
+    ]);
+    my $man_cal_id = $res->[0][1]{list}[0]{id};
+    $self->assert_not_null($man_cal_id);
+
+    xlog "manifold shares a calendar with cassandane";
+    $res = $manjmap->CallMethods([
+        ['Calendar/set', {
+            update => {
+                $man_cal_id => {
+                    shareWith => {
+                        cassandane => {
+                            mayReadFreeBusy => JSON::true,
+                            mayReadItems => JSON::true,
+                        },
+                    },
+                },
+            },
+        }, 'R1'],
+    ]);
+    $self->assert(exists $res->[0][1]{updated}{$man_cal_id});
+
+    xlog "cassandane finds the principal of manifold";
+    $res = $jmap->CallMethods([
+        ['Principal/query', {
+            sort => [{ property => 'id' }],
+        }, 'R1'],
+        ['Principal/get', {
+            ids => ['manifold'],
+            properties => ['id'],
+        }, 'R2'],
+    ]);
+    $self->assert_cmp_deeply(['cassandane', 'manifold'], $res->[0][1]{ids});
+    $self->assert_str_equals('manifold', $res->[1][1]{list}[0]{id});
+    $self->assert_cmp_deeply([], $res->[1][1]{notFound});
+}
