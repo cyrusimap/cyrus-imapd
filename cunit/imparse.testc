@@ -6,8 +6,6 @@
 
 /* XXX test imparse_word() */
 
-/* XXX test imparse_astring() */
-
 /* tests for imparse_isatom() and imparse_isnatom()
  * XXX test strings not just single chars */
 static void test_isatom(void)
