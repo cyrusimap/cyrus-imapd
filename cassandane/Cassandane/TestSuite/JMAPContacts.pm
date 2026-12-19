@@ -31,7 +31,7 @@ sub new
 
     my $config = Cassandane::Config->default()->clone();
     $config->set(carddav_realm => 'Cassandane',
-                 httpmodules => 'carddav jmap',
+                 httpmodules => 'carddav dblookup jmap',
                  httpallowcompress => 'no',
                  vcard_max_size => 100000,
                  jmap_nonstandard_extensions => 'yes');

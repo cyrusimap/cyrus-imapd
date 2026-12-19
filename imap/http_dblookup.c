@@ -19,6 +19,7 @@
 
 #include <jansson.h>
 
+static void dblookup_init(struct buf *serverinfo);
 static int meth_get_db(struct transaction_t *txn, void *params);
 
 /* Namespace for DB lookups */
@@ -28,7 +29,7 @@ struct namespace_t namespace_dblookup = {
     http_allow_noauth, /*authschemes*/0,
     /*mbtype*/0,
     ALLOW_READ,
-    NULL, NULL, NULL, NULL, NULL,
+    dblookup_init, NULL, NULL, NULL, NULL,
     {
         { NULL,                 NULL },                 /* ACL          */
         { NULL,                 NULL },                 /* BIND         */
@@ -55,6 +56,12 @@ struct namespace_t namespace_dblookup = {
     }
 };
 // clang-format on
+
+static void dblookup_init(struct buf *serverinfo __attribute__((unused)))
+{
+    namespace_dblookup.enabled =
+        config_httpmodules & IMAP_ENUM_HTTPMODULES_DBLOOKUP;
+}
 
 static int get_email(struct transaction_t *txn __attribute__((unused)),
                      const char *userid, const char *key)

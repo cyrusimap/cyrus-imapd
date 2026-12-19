@@ -1,0 +1,14 @@
+#!perl
+use Cassandane::Tiny;
+
+sub test_disabled
+    :needs_component_httpd :NoDBLookup
+    ($self)
+{
+    my $res = $self->{carddav}->ua->get(
+        $self->{carddav}->request_url('/dblookup/email2uids'),
+        { headers => { User => 'cassandane', Key => 'user@example.com' } },
+    );
+
+    $self->assert_num_equals(404, $res->{status});
+}
