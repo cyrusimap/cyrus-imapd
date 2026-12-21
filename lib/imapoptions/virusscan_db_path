@@ -1,0 +1,8 @@
+Name: virusscan_db_path
+Type: STRING
+Default-Value: NULL
+Last-Modified: UNRELEASED
+
+The absolute path to the db file in which **cyr_virusscan -I** records,
+per mailbox, how far its last complete scan went.  If not specified,
+will be configdirectory/virusscan.db

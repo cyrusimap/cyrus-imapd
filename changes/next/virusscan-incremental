@@ -1,0 +1,30 @@
+Description:
+
+cyr_virusscan has a new -I/--incremental option.  It records, per mailbox,
+how far its last complete scan went (the mailbox's highest modseq), and on
+later runs only passes messages created since then to the scanner; a
+mailbox with nothing new is skipped right after it is opened.  A periodic
+job no longer has to rescan every message on every run, and a run that is
+skipped, late or interrupted leaves nothing unscanned.
+
+
+Documentation:
+
+docsrc/reference/manpages/systemcommands/cyr_virusscan.rst
+
+
+Config changes:
+
+New options virusscan_db (default twoskip) and virusscan_db_path (default
+configdirectory/virusscan.db), used only by cyr_virusscan -I.
+
+
+Upgrade instructions:
+
+None.  To make an existing periodic cyr_virusscan job incremental, add -I.
+Its first run scans everything.
+
+
+GitHub issue:
+
+None.
