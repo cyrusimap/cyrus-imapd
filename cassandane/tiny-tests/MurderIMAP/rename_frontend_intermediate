@@ -1,0 +1,48 @@
+#!perl
+use Cassandane::Tiny;
+use Cassandane::Util::Slurp;
+use JSON;
+
+# A frontend may hold an intermediate entry of its own, with the children on
+# a backend: renaming it renames the children on that backend.
+sub test_rename_frontend_intermediate
+    :NoAltNamespace
+    ($self)
+{
+    my $frontend = $self->{frontend_store}->get_client();
+    my $backend = $self->{store}->get_client();
+
+    $frontend->create("INBOX.Mail.child") or die "create: $@";
+
+    # make INBOX.Mail an intermediate in the frontend's mailboxes.db only
+    my $dump = $self->{frontend}->get_basedir() . "/intermediate.json";
+    open my $fh, '>', $dump or die "$dump: $!";
+    print $fh encode_json({
+        'user.cassandane.Mail' => {
+            mbtype => 'ei',
+            partition => 'default',
+            uidvalidity => '0',
+            createdmodseq => '0',
+            foldermodseq => '0',
+            uniqueid => 'frontend-intermediate',
+            jmapId => 'Jfrontendint',
+        },
+    });
+    close $fh;
+    my $err = $self->{frontend}->get_basedir() . "/undump.err";
+    $self->{frontend}->run_command({ cyrus => 1,
+                                     redirects => { stdin => $dump,
+                                                    stderr => $err } },
+                                   'ctl_mboxlist', '-u');
+    $self->assert_str_equals(q{}, slurp_file($err));
+
+    $frontend->rename("INBOX.Mail", "INBOX.Test");
+    $self->assert_str_equals('ok', $frontend->get_last_completion_response());
+
+    my $res = $backend->list('', 'INBOX.Test.*');
+    $self->assert_cmp_deeply([ 'INBOX.Test.child' ],
+                             [ map { $_->[2] } @$res ]);
+
+    $frontend->noop();
+    $self->assert_str_equals('ok', $frontend->get_last_completion_response());
+}

@@ -8225,6 +8225,31 @@ static int checkrenmacl(const mbentry_t *mbentry, void *rock)
         IMAP_PERMISSION_DENIED : IMAP_MAILBOX_NONEXISTENT;
 }
 
+/* Callback for use by cmd_rename: find the server of an intermediate's
+ * children */
+struct childserver_rock
+{
+    char *server; /* the server of the remote children */
+    bool local;   /* a child is on this server */
+};
+
+static int childserver_cb(const mbentry_t *mbentry, void *rock)
+{
+    struct childserver_rock *crock = rock;
+
+    if (mbentry_is_local_mailbox(mbentry)) {
+        crock->local = true;
+    }
+    else if (!crock->server) {
+        crock->server = xstrdupnull(mbentry->server);
+    }
+    else if (strcmpsafe(crock->server, mbentry->server)) {
+        return IMAP_MAILBOX_NOTSUPPORTED;
+    }
+
+    return (crock->local && crock->server) ? IMAP_MAILBOX_NOTSUPPORTED : 0;
+}
+
 /*
  * Perform a RENAME command
  */
@@ -8336,7 +8361,29 @@ static void cmd_rename(char *tag, char *oldname, char *newname, char *location, 
         goto done;
     }
 
-    if (!r && mbentry->mbtype & MBTYPE_REMOTE) {
+    bool proxy = mbentry->mbtype & MBTYPE_REMOTE;
+    if (mbentry->mbtype & MBTYPE_INTERMEDIATE) {
+        /* an intermediate has no server of its own: rename it where its
+         * children are */
+        struct childserver_rock crock = { NULL, false };
+
+        r = mboxlist_mboxtree(oldmailboxname,
+                              childserver_cb,
+                              &crock,
+                              MBOXTREE_SKIP_ROOT);
+        if (r) {
+            free(crock.server);
+            prot_printf(imapd_out, "%s NO %s\r\n", tag, error_message(r));
+            goto done;
+        }
+        if (crock.server) {
+            free(mbentry->server);
+            mbentry->server = crock.server;
+            proxy = true;
+        }
+    }
+
+    if (!r && proxy) {
         /* remote mailbox */
         struct backend *s = NULL;
 
