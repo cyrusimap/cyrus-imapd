@@ -2017,6 +2017,14 @@ int propfind_getlength(const xmlChar *name, xmlNsPtr ns,
 }
 
 
+/* Format the (unquoted) ETag for a collection */
+static void collection_etag(struct mailbox *mailbox, struct buf *buf)
+{
+    buf_printf(buf, "%u-%u-%u", mailbox->i.uidvalidity,
+               mailbox->i.last_uid, mailbox->i.exists);
+}
+
+
 /* Callback to fetch DAV:getetag */
 int propfind_getetag(const xmlChar *name, xmlNsPtr ns,
                      struct propfind_ctx *fctx,
@@ -2039,8 +2047,9 @@ int propfind_getetag(const xmlChar *name, xmlNsPtr ns,
         buf_printf(&fctx->buf, "\"%s\"", etag);
     }
     else {
-        buf_printf(&fctx->buf, "\"%u-%u-%u\"", fctx->mailbox->i.uidvalidity,
-                   fctx->mailbox->i.last_uid, fctx->mailbox->i.exists);
+        buf_putc(&fctx->buf, '"');
+        collection_etag(fctx->mailbox, &fctx->buf);
+        buf_putc(&fctx->buf, '"');
     }
 
     xml_add_prop(HTTP_OK, fctx->ns[NS_DAV], &propstat[PROPSTAT_OK],
@@ -5348,8 +5357,12 @@ static int meth_delete_collection(struct transaction_t *txn,
     }
 
     /* Check any preconditions */
-    precond = dparams->check_precond(txn, dparams, mailbox, NULL, NULL, 0,
+    struct buf etag = BUF_INITIALIZER;
+    collection_etag(mailbox, &etag);
+    precond = dparams->check_precond(txn, dparams, mailbox, NULL,
+                                     buf_cstring(&etag), mailbox->index_mtime,
                                      NULL, NULL);
+    buf_free(&etag);
 
     switch (precond) {
     case HTTP_OK:
