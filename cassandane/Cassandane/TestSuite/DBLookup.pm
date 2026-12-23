@@ -13,6 +13,7 @@ use Data::Dumper;
 use XML::Spice;
 
 use base qw(Cassandane::Unit::TestSuite::Cyrus);
+use Cassandane::Util::CRLF;
 use Cassandane::Util::Log;
 
 sub new

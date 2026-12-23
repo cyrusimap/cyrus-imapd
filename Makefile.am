@@ -1233,7 +1233,6 @@ imap_httpd_SOURCES = \
     imap/http_caldav_sched.h \
     imap/http_carddav.c \
     imap/http_carddav.h \
-    imap/http_convert.c \
     imap/http_dav.c \
     imap/http_dav.h \
     imap/http_dav_sharing.c \
@@ -1321,6 +1320,7 @@ BUILT_SOURCES += $(JMAP_PROPS_BUILT_SOURCES)
 CLEANFILES += $(JMAP_PROPS_BUILT_SOURCES)
 
 imap_httpd_SOURCES += \
+    imap/http_convert.c \
     imap/http_jmap.c \
     imap/http_jmap.h \
     imap/jmap_api.c \

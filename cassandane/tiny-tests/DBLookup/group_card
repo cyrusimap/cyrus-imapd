@@ -1,0 +1,74 @@
+#!perl
+use Cassandane::Tiny;
+
+# uid2groups and expandcard have to work in a build without JMAP, so this
+# only uses CardDAV to make the cards.
+sub test_group_card
+    :needs_component_httpd
+    ($self)
+{
+    my $carddav = $self->{carddav};
+    my $service = $self->{instance}->get_service("http");
+    my $base = "http://" . $service->host . ":" . $service->port;
+
+    my $contact_uid = '05d07827-b63e-4dd8-9c99-eae2a2fde81b';
+    my $group_uid = '6badd234-32c0-47ed-8c2e-a036ce5f245e';
+
+    my %cards = (
+        $contact_uid => <<EOF,
+BEGIN:VCARD
+VERSION:3.0
+UID:$contact_uid
+N:Gump;Forrest;;Mr.
+FN:Forrest Gump
+EMAIL;TYPE=INTERNET:user\@example.com
+REV:2008-04-24T19:52:43Z
+END:VCARD
+EOF
+        $group_uid => <<EOF,
+BEGIN:VCARD
+VERSION:3.0
+UID:$group_uid
+N:Shrimpers;;;;
+FN:Shrimpers
+X-ADDRESSBOOKSERVER-KIND:group
+X-ADDRESSBOOKSERVER-MEMBER:urn:uuid:$contact_uid
+REV:2008-04-24T19:52:43Z
+END:VCARD
+EOF
+    );
+
+    for my $uid (sort keys %cards) {
+        $carddav->Request('PUT', "Default/$uid.vcf", to_crlf($cards{$uid}),
+                          'Content-Type' => 'text/vcard');
+    }
+
+    my sub lookup ($path, $key) {
+        return $carddav->ua->get("$base/dblookup/$path", {
+            headers => { User => 'cassandane', Key => $key },
+        });
+    }
+
+    xlog $self, "find the groups the contact is in";
+    my $res = lookup('uid2groups', $contact_uid);
+    $self->assert_str_equals('200', $res->{status});
+    $self->assert_cmp_deeply({ $group_uid => 'Shrimpers' },
+                             decode_json($res->{content}));
+
+    xlog $self, "expand the group";
+    $res = lookup('expandcard', $group_uid);
+    $self->assert_str_equals('200', $res->{status});
+    $self->assert_cmp_deeply(
+        {
+            cassandane => {
+                $group_uid => undef,
+                $contact_uid => 'user@example.com',
+            },
+        },
+        decode_json($res->{content}),
+    );
+
+    xlog $self, "unknown card";
+    $res = lookup('expandcard', 'nope');
+    $self->assert_str_equals('204', $res->{status});
+}
