@@ -4,6 +4,7 @@
 package Cassandane::BuildInfo;
 use strict;
 use warnings;
+use feature 'state';
 use JSON;
 
 use Cassandane::Cassini;
@@ -20,7 +21,10 @@ sub new {
     my $destdir = $cassini->val("cyrus $installation", 'destdir', '');
     my $prefix = $cassini->val("cyrus $installation", 'prefix', '/usr/cyrus');
 
-    $self->{data} = _read_buildinfo($destdir, $prefix);
+    # Every Instance makes one of these, and the answer can't change mid-run.
+    state %cached;
+    $self->{data} = $cached{"$destdir$prefix"}
+                //= _read_buildinfo($destdir, $prefix);
 
     return bless $self, $class;
 }
