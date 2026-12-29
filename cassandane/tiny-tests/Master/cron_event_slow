@@ -1,7 +1,9 @@
 #!perl
 use Cassandane::Tiny;
 
-sub test_cron_event_slow ($self)
+sub test_cron_event_slow
+    :StartEarly
+    ($self)
 {
     my $srv = $self->lemming_service(tag => 'A');
 
