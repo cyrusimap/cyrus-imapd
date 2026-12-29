@@ -2,7 +2,7 @@
 use Cassandane::Tiny;
 
 sub test_proc_daemons
-    :NoStartInstances
+    :NoStartInstances :StartEarly
     ($self)
 {
     my $sleeper_time = 10; # seconds

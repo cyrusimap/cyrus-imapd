@@ -1,7 +1,9 @@
 #!perl
 use Cassandane::Tiny;
 
-sub test_maxforkrate ($self)
+sub test_maxforkrate
+    :StartEarly
+    ($self)
 {
     xlog $self, "Testing enforcement of the maxforkrate= parameter";
 

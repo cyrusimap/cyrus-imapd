@@ -510,6 +510,8 @@ magic(ConversationsMaxThread10 => sub {
     my $self = shift;
     $self->config_set('conversations_max_thread' => 10);
 });
+# This changes nothing about the test.  Cassandane::Unit::Runner looks for it.
+magic(StartEarly => sub { });
 magic(SlowIO => sub {
     my $self = shift;
     $self->config_set('debug_slowio' => 'yes');

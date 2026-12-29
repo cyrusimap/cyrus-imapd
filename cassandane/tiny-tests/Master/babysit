@@ -2,7 +2,7 @@
 use Cassandane::Tiny;
 
 sub test_babysit
-    :NoCheckSyslog
+    :NoCheckSyslog :StartEarly
     ($self)
 {
     my $srv = $self->lemming_service(prefork => 1, babysit => 1);

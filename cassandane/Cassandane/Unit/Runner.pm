@@ -6,6 +6,7 @@ use strict;
 use warnings;
 use experimental 'signatures';
 
+use attributes ();
 use Benchmark;
 use File::Temp qw(tempfile);
 use File::Path qw(mkpath);
@@ -223,11 +224,29 @@ sub _finish_workitem
     $self->end_test($witem);
 }
 
+# The plan, with the :StartEarly tests moved to the front.  Work items are
+# handed out in order, so a test that takes much longer than most would, if it
+# came near the end, leave every other worker idle until it finished.
+sub _in_run_order (@witems)
+{
+    my (@early, @rest);
+    push @{ _starts_early($_) ? \@early : \@rest }, $_ for @witems;
+    return (@early, @rest);
+}
+
+sub _starts_early ($witem)
+{
+    my $sub = $witem->{suite}->can("test_$witem->{testname}")
+        or return 0;
+
+    return scalar grep {; lc $_ eq 'startearly' } attributes::get($sub);
+}
+
 sub _run_plan
 {
     my ($self, $plan) = @_;
 
-    my @workitems = $plan->@*;
+    my @workitems = _in_run_order($plan->@*);
 
     # try to clean up after ourselves on interrupt
     my $interrupted = 0;
