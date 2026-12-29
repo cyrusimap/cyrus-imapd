@@ -146,8 +146,9 @@ sub parse_address
 # Elsewhere, there is no /proc/net/tcp, so netstat it is.
 our $USE_PROC_NET = $^O eq 'linux' && -r '/proc/net/tcp';
 
-# Return the sockets of one address family.  A caller that only wants listening
-# sockets must pass listening => 1.
+# Return the sockets of one address family.  To get only listening sockets, pass
+# listening => 1.  If only some ports matter, pass ports => [...] to save work,
+# but sockets on other ports may still be returned.
 #
 # Each socket is a hash: address_family, protocol ('tcp' or 'udp'), state
 # ('LISTEN', or some other string), local_addr ('any', 'localhost', or numeric),
@@ -163,8 +164,8 @@ sub _read_sockets
 }
 
 my %proc_reader = (
-    inet  => sub { _read_proc_inet('inet',  '/proc/net/tcp') },
-    inet6 => sub { _read_proc_inet('inet6', '/proc/net/tcp6') },
+    inet  => sub { _read_proc_inet('inet',  '/proc/net/tcp', @_) },
+    inet6 => sub { _read_proc_inet('inet6', '/proc/net/tcp6', @_) },
     unix  => \&_read_proc_unix,
 );
 
@@ -186,21 +187,46 @@ my %local_addr_alias = (
 # Sockets with no inode, which no process holds, are left out.  Under a full
 # run the table holds thousands of these in TIME_WAIT, and decoding them all
 # would cost more than running netstat.
+#
+# Even producing those lines is expensive for the kernel.  It lists listening
+# sockets first, and generates the table only as it's read, so when only those
+# are wanted, the sooner we stop reading, the less work it does.
 sub _read_proc_inet
 {
-    my ($af, $file) = @_;
+    my ($af, $file, %only) = @_;
+
+    my $wanted_line;
+    if ($only{ports}) {
+        my $ports = join q{|}, map { sprintf '%04X', $_ } @{$only{ports}};
+        $wanted_line = qr{^\s*[0-9]+: [0-9A-F]+:(?:$ports) };
+    }
 
     # the kernel may have been booted without IPv6
     return if $af eq 'inet6' && !-e $file;
 
     open my $fh, '<', $file
         or die "Cannot open $file: $!";
-    <$fh>;      # header
+
+    my $chunk = $only{listening} ? 128 : 65536;
+    my $buf = '';
+    my $next_line = sub {
+        while (index($buf, "\n") < 0) {
+            my $n = sysread($fh, $buf, $chunk, length $buf);
+            die "Cannot read $file: $!" if !defined $n;
+            return if !$n;
+        }
+        return substr($buf, 0, index($buf, "\n") + 1, '');
+    };
+
+    $next_line->();     # header
 
     my @sockets;
-    while (my $line = <$fh>)
+    while (defined(my $line = $next_line->()))
     {
+        next if $wanted_line && $line !~ $wanted_line;
+
         my @f = split ' ', $line, 11;
+        last if $only{listening} && $f[3] ne '0A';
         next if !$f[9];
 
         my ($hexaddr, $hexport) = split /:/, $f[1];
@@ -509,7 +535,7 @@ sub kill_processes_on_ports
     # Listening sockets aren't checked either.
     my @found = grep {
         $portshash{$_->{local_port}} && $_->{state} ne 'LISTEN'
-    } map { _read_sockets($_) } ('inet', 'inet6');
+    } map { _read_sockets($_, ports => \@ports) } ('inet', 'inet6');
 
     return 0 if !@found;
 
