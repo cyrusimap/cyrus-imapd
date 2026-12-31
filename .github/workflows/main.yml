@@ -127,7 +127,7 @@ jobs:
         cyd build
     - name: make check with valgrind
       run: |
-        make VG=1 check-discrete
+        make VG=1 JOBS=4 check-discrete
     - name: report version information
       run: |
         echo "debian" $(cat /etc/debian_version)
