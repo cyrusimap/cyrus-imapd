@@ -1,0 +1,71 @@
+#include <unistd.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include "config.h"
+#include "cunit/unit.h"
+#include "libconfig.h"
+#include "imap/sync_log.h"
+
+#define DBDIR   "test-sync-log-dbdir"
+#define CHANNEL "chan"
+#define CONFDIR DBDIR "/conf"
+#define WORK    CONFDIR "/sync/" CHANNEL "/log-run"
+
+static void assert_next_user(sync_log_reader_t *slr, const char *user)
+{
+    const char *args[3] = { NULL, NULL, NULL };
+
+    CU_ASSERT_EQUAL(sync_log_reader_getitem(slr, args), 0);
+    CU_ASSERT_STRING_EQUAL(args[0], "USER");
+    CU_ASSERT_STRING_EQUAL(args[1], user);
+    CU_ASSERT_EQUAL(sync_log_reader_getitem(slr, args), EOF);
+}
+
+/* A reader only unlinks the work file it read, not one that another
+ * reader has since renamed into place. */
+static void test_overlapping_readers(void)
+{
+    sync_log_reader_t *slow = sync_log_reader_create_with_channel(CHANNEL);
+    sync_log_reader_t *fast = sync_log_reader_create_with_channel(CHANNEL);
+    struct stat sbuf;
+
+    sync_log_channel(CHANNEL, "USER %s\n", "first");
+    CU_ASSERT_EQUAL_FATAL(sync_log_reader_begin(slow), 0);
+    assert_next_user(slow, "first");
+    sync_log_channel(CHANNEL, "USER %s\n", "second");
+
+    CU_ASSERT_EQUAL_FATAL(sync_log_reader_begin(fast), 0);
+    assert_next_user(fast, "first");
+    CU_ASSERT_EQUAL(sync_log_reader_end(fast), 0);
+    CU_ASSERT_EQUAL_FATAL(sync_log_reader_begin(fast), 0);
+
+    CU_ASSERT_EQUAL(sync_log_reader_end(slow), 0);
+    CU_ASSERT_EQUAL(stat(WORK, &sbuf), 0);
+
+    assert_next_user(fast, "second");
+    CU_ASSERT_EQUAL(sync_log_reader_end(fast), 0);
+    CU_ASSERT_EQUAL(stat(WORK, &sbuf), -1);
+
+    sync_log_reader_free(slow);
+    sync_log_reader_free(fast);
+}
+
+static int set_up(void)
+{
+    int r = system("rm -rf " DBDIR);
+    if (r) return r;
+    r = mkdir(DBDIR, 0777);
+    if (r) return r;
+
+    return config_read_string(CONFDIR, NULL,
+                              "sync_log: yes\n"
+                              "sync_log_channels: " CHANNEL "\n");
+}
+
+static int tear_down(void)
+{
+    sync_log_done();
+    config_reset();
+    return system("rm -rf " DBDIR);
+}
+/* vim: set ft=c: */
