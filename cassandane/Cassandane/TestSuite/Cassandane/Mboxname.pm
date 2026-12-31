@@ -18,7 +18,7 @@ sub new
 
 sub myconfig
 {
-    my $conf = Cassandane::Config::default();
+    my $conf = Cassandane::Config::default()->clone();
     $conf->set(virtdomains => 'userid');
     return $conf;
 }

@@ -59,6 +59,7 @@ sub test_recover_create_missing_uniqueid_legacymb
     $hf->{header}->{UniqueId} = undef;
     my $out = IO::File->new($cyrus_header, 'w');
     $hf->write_header($out, $hf->{header});
+    $out->close();
 
     # bring service back up
     # ctl_cyrusdb -r should find and fix the missing uniqueid

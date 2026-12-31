@@ -1,15 +1,15 @@
 #!perl
 use Cassandane::Tiny;
 
-sub test_rolling_retry_wait_limit
-    :CSyncReplication :NoStartInstances :min_version_3_5 :NoReplicaOnly
-    ($self)
-{
-    my $maxwait = 20;
+use Cassandane::Util::Wait;
 
+# Run a rolling sync_client that can't reach its replica, and check how long it
+# says it will wait before each of its first few retries.
+sub assert_rolling_retry_wait_limit ($self, $maxwait, $expected)
+{
     $self->{instance}->{config}->set(
         'sync_log' => 1,
-        'sync_reconnect_maxwait' => "${maxwait}s",
+        'sync_reconnect_maxwait' => $maxwait,
     );
     $self->_start_instances();
 
@@ -35,10 +35,17 @@ sub test_rolling_retry_wait_limit
         },
         @cmd);
 
-    # wait around for a while to give sync_client time to go through its
-    # reconnect loop a few times.  first will be 15, then 20, then 20,
-    # then 20 (but we'll kill it 5s in)
-    sleep 60;
+    # each wait is reported as it begins
+    my @waits;
+    timed_wait(
+        sub {
+            return if ! -e $errfile;
+            @waits = slurp_file($errfile) =~ m/retrying in (\d+) seconds/g;
+            return @waits >= @$expected;
+        },
+        maxwait => 40,
+        description => 'sync_client to retry ' . @$expected . ' times',
+    );
 
     # grant mercy
     my $ec = $self->{instance}->stop_command($sync_client_pid);
@@ -47,10 +54,23 @@ sub test_rolling_retry_wait_limit
     # signalled, 75.
     $self->assert_equals(75, $ec);
 
-    # check stderr for "retrying in ... seconds" lines, making sure none
-    # exceed our limit
-    my $output = slurp_file($errfile);
-    my @waits = $output =~ m/retrying in (\d+) seconds/g;
-    $self->assert_num_lte($maxwait, $_) for @waits;
-    $self->assert_cmp_deeply([ 15, 20, 20, 20 ], \@waits);
+    # it may have retried again before we looked
+    splice @waits, 0+@$expected;
+    $self->assert_cmp_deeply($expected, \@waits);
+}
+
+# The wait starts at 15 seconds and doubles until it reaches the limit.
+sub test_rolling_retry_wait_limit__growth
+    :CSyncReplication :NoStartInstances :min_version_3_5 :NoReplicaOnly
+    ($self)
+{
+    $self->assert_rolling_retry_wait_limit('20s', [ 15, 20 ]);
+}
+
+# The limit applies to the first wait, too, and to every one after it.
+sub test_rolling_retry_wait_limit__repeated
+    :CSyncReplication :NoStartInstances :min_version_3_5 :NoReplicaOnly
+    ($self)
+{
+    $self->assert_rolling_retry_wait_limit('1s', [ 1, 1, 1, 1 ]);
 }

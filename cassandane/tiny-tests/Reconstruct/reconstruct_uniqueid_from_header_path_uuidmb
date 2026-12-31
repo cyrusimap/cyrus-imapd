@@ -65,6 +65,7 @@ sub test_reconstruct_uniqueid_from_header_path_uuidmb
     $dlist = Cyrus::DList->new_perl('', $hash);
     my $out = IO::File->new($cyrus_header, 'w');
     $hf->write_newheader($out, $dlist->as_string());
+    $out->close();
 
     # reconstruct -P should find and fix the missing uniqueid
     $self->{instance}->getsyslog();

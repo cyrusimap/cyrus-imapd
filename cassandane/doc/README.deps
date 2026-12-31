@@ -134,6 +134,10 @@ Cassandane needs the following software to work:
     Used for the backupcyrusd format
     cpan Archive::Tar::Stream
 
+ * Proc::FastSpawn
+    Starts processes without forking.  Optional, but makes tests run faster
+    Debian/Ubuntu package libproc-fastspawn-perl
+
  * AnyEvent
  * Convert::Base64
  * DateTime::Format::ISO8601
@@ -157,7 +161,8 @@ Debian/Ubuntu copypasta:
        libtest-nowarnings-perl libtest-longstring-perl \
        libtest-warn-perl libnet-ldap-server-perl \
        libdbd-sqlite3-perl libdigest-crc-perl libxml-simple-perl \
-       libemail-mime-perl libauthen-scram-perl
+       libemail-mime-perl libauthen-scram-perl \
+       libproc-fastspawn-perl
 
   sudo cpan Math::Int64 Mail::IMAPTalk \
        Text::JSCalendar Text::JSContact \

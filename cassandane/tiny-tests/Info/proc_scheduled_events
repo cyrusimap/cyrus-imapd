@@ -2,7 +2,7 @@
 use Cassandane::Tiny;
 
 sub test_proc_scheduled_events
-    :NoStartInstances
+    :NoStartInstances :StartEarly
     ($self)
 {
     my $sleeper_time = 10;

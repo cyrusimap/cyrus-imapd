@@ -1,7 +1,9 @@
 #!perl
 use Cassandane::Tiny;
 
-sub test_periodic_event_slow ($self)
+sub test_periodic_event_slow
+    :StartEarly
+    ($self)
 {
     xlog $self, "Testing regular events";
 

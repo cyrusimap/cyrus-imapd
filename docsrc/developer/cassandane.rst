@@ -345,6 +345,22 @@ and a feature that survives only on a stable branch with:
         # [...]
     }
 
+Two markers are for tests that take a long time.  Before using either, see
+whether the test can be made faster.
+
+* ``:StartEarly`` changes when a test runs, not whether.  Use it for a test that
+  takes more than about twenty seconds but is worth running every time.
+  Without it, the test might start near the end of a parallel run, and every
+  other worker would sit idle until it finished.
+* A name ending in ``_slow`` means the test is skipped unless it's named, or
+  the run is given ``--slow``.  CI does that, but most local runs don't, so a
+  developer who breaks the test will probably learn of it from CI.  Use it for
+  a test of more than a minute or two, which even when started first can end up
+  setting the length of the whole run.
+
+A ``_slow`` test should usually be marked ``:StartEarly`` as well, for the sake
+of the runs that do include it.
+
 There is also a family of ``:want_*`` "magic" attributes that switch on
 services or features (replication, and so on) before the test runs.  For the
 full, current set of magic and ``:needs_*`` categories, read
