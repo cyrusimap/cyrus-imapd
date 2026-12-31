@@ -574,6 +574,8 @@ EXPORTED const char *sync_log_reader_get_file_name(const sync_log_reader_t *slr)
  */
 EXPORTED int sync_log_reader_end(sync_log_reader_t *slr)
 {
+    int is_our_work_file = 0;
+
     if (!slr->input)
         return 0;
 
@@ -582,13 +584,24 @@ EXPORTED int sync_log_reader_end(sync_log_reader_t *slr)
         slr->input = NULL;
     }
 
+    /* If another reader finished our work file and renamed a new one into
+     * place, that one isn't ours to unlink.  Compare while our fd is still
+     * open, so that the inode can't have been reused. */
+    if (slr->log_file && slr->fd >= 0) {
+        struct stat fdstat, filestat;
+
+        is_our_work_file = !fstat(slr->fd, &fdstat)
+                        && !stat(slr->work_file, &filestat)
+                        && fdstat.st_ino == filestat.st_ino;
+    }
+
     if (slr->fd_is_ours && slr->fd >= 0) {
         lock_unlock(slr->fd, slr->work_file);
         close(slr->fd);
         slr->fd = -1;
     }
 
-    if (slr->log_file) {
+    if (is_our_work_file) {
         /* We were initialised with a sync log channel, whose
          * log file we rename()d to the work file.  Now that
          * we've done with the work file we can unlink it.

@@ -673,6 +673,7 @@ cunit_TESTS = \
     cunit/smallarrayu64.testc \
     cunit/smtpclient.testc \
     cunit/sqldb.testc \
+    cunit/sync_log.testc \
     cunit/xsyslog_ev.testc
 
 if SIEVE
