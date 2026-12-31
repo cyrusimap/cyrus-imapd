@@ -472,6 +472,75 @@ EXPORTED void sync_log_reader_free(sync_log_reader_t *slr)
 }
 
 /*
+ * Overlapping readers can't lose each other's entries, because a name only
+ * stops pointing at a file while the process changing it holds that file's
+ * lock.  Once we have the lock and have checked the name, it can't change
+ * under us.
+ *
+ * Locks 'fd' and returns 1 if 'fname' is still the same file, 0 if it isn't,
+ * or -1 if the lock failed.  The lock is held on return unless it failed.
+ */
+static int lock_if_current(int fd, const char *fname)
+{
+    struct stat fdstat, filestat;
+
+    if (lock_blocking(fd, fname) < 0) return -1;
+
+    return !fstat(fd, &fdstat)
+        && !stat(fname, &filestat)
+        && fdstat.st_ino == filestat.st_ino;
+}
+
+/*
+ * Rename the channel's log file to the work file, unless there's already a
+ * work file to finish.  Returns zero if there should now be a work file,
+ * IMAP_AGAIN if there's nothing to read, or an IMAP error code on failure.
+ */
+static int sync_log_reader_rotate(sync_log_reader_t *slr)
+{
+    struct stat sbuf;
+    int r = 0;
+
+    int fd = open(slr->log_file, O_RDWR, 0);
+    if (fd < 0) {
+        if (errno == ENOENT)
+            return IMAP_AGAIN;  /* no problem, try again later */
+        xsyslog_ev(LOG_ERR, "sync.log.read.failed",
+                   lf_s("sys.path", slr->log_file),
+                   lf_s("sync.step", "open"));
+        return IMAP_IOERROR;
+    }
+
+    int current = lock_if_current(fd, slr->log_file);
+    if (current < 0) {
+        xsyslog_ev(LOG_ERR, "sync.log.read.failed",
+                   lf_s("sys.path", slr->log_file),
+                   lf_s("sync.step", "lock"));
+        r = IMAP_IOERROR;
+    }
+    else if (!current) {
+        /* another reader has just taken it */
+        r = IMAP_AGAIN;
+    }
+    /* A work file only ever comes from renaming the log file, which we have
+     * locked, so one can't appear between this check and the rename */
+    else if (stat(slr->work_file, &sbuf) < 0
+             && cyrus_rename(slr->log_file, slr->work_file) < 0) {
+        xsyslog_ev(LOG_ERR, "sync.log.read.failed",
+                   lf_s("old.sys.path", slr->log_file),
+                   lf_s("sys.path", slr->work_file),
+                   lf_s("sync.step", "rename"));
+        r = IMAP_IOERROR;
+    }
+
+    /* Writers waiting for the lock won't write to this file, but they need
+     * the lock to notice that the name has changed */
+    if (current >= 0) lock_unlock(fd, slr->log_file);
+    close(fd);
+    return r;
+}
+
+/*
  * Begin reading a sync log file.  If the reader is reading from a
  * channel, rename the current log file so it will not be appended to by
  * the write side code, and open the file. Otherwise, just open the file
@@ -510,29 +579,15 @@ EXPORTED int sync_log_reader_begin(sync_log_reader_t *slr)
         return IMAP_IOERROR;
     }
     else {
-        /* Check for sync_log file */
-        if (stat(slr->log_file, &sbuf) < 0) {
-            if (errno == ENOENT)
-                return IMAP_AGAIN;  /* no problem, try again later */
-            xsyslog_ev(LOG_ERR, "sync.log.read.failed",
-                       lf_s("sys.path", slr->log_file),
-                       lf_s("sync.step", "stat"));
-            return IMAP_IOERROR;
-        }
-
-        /* Move sync_log to our work file */
-        if (cyrus_rename(slr->log_file, slr->work_file) < 0) {
-            xsyslog_ev(LOG_ERR, "sync.log.read.failed",
-                       lf_s("old.sys.path", slr->log_file),
-                       lf_s("sys.path", slr->work_file),
-                       lf_s("sync.step", "rename"));
-            return IMAP_IOERROR;
-        }
+        r = sync_log_reader_rotate(slr);
+        if (r) return r;
     }
 
     if (slr->fd < 0) {
         int fd = open(slr->work_file, O_RDWR, 0);
         if (fd < 0) {
+            if (errno == ENOENT && slr->log_file)
+                return IMAP_AGAIN;  /* another reader has just finished it */
             xsyslog_ev(LOG_ERR, "sync.log.read.failed",
                        lf_s("sys.path", slr->work_file),
                        lf_s("sync.step", "open"));
@@ -550,10 +605,9 @@ EXPORTED int sync_log_reader_begin(sync_log_reader_t *slr)
         slr->fd = fd;
         slr->fd_is_ours = 1;
 
-        /* we can unlock immediately, since we have serialised
-         * any process which held the lock over the rename.  All
-         * future attempts to lock this inode will stat and notice
-         * the rename, so they won't write any more */
+        /* We renamed this under its lock, so no writer is still writing to
+         * it.  Lock and unlock anyway, in case something renamed it without
+         * the lock. */
         lock_unlock(slr->fd, slr->work_file);
     }
 
@@ -574,25 +628,32 @@ EXPORTED const char *sync_log_reader_get_file_name(const sync_log_reader_t *slr)
  */
 EXPORTED int sync_log_reader_end(sync_log_reader_t *slr)
 {
-    int is_our_work_file = 0;
+    int r = 0;
 
     if (!slr->input)
         return 0;
 
-    if (slr->input) {
-        prot_free(slr->input);
-        slr->input = NULL;
-    }
+    prot_free(slr->input);
+    slr->input = NULL;
 
-    /* If another reader finished our work file and renamed a new one into
-     * place, that one isn't ours to unlink.  Compare while our fd is still
-     * open, so that the inode can't have been reused. */
+    /* We were initialised with a sync log channel, whose log file was
+     * renamed to the work file.  Now that we're done with it we can unlink
+     * it, unless another reader already has and the name now belongs to a
+     * newer one. */
     if (slr->log_file && slr->fd >= 0) {
-        struct stat fdstat, filestat;
+        int current = lock_if_current(slr->fd, slr->work_file);
 
-        is_our_work_file = !fstat(slr->fd, &fdstat)
-                        && !stat(slr->work_file, &filestat)
-                        && fdstat.st_ino == filestat.st_ino;
+        if (current < 0) {
+            xsyslog_ev(LOG_ERR, "sync.log.unlink.failed",
+                       lf_s("sys.path", slr->work_file),
+                       lf_s("sync.step", "lock"));
+            r = IMAP_IOERROR;
+        }
+        else if (current && xunlink(slr->work_file) == -1) {
+            xsyslog_ev(LOG_ERR, "sync.log.unlink.failed",
+                       lf_s("sys.path", slr->work_file));
+            r = IMAP_IOERROR;
+        }
     }
 
     if (slr->fd_is_ours && slr->fd >= 0) {
@@ -601,19 +662,7 @@ EXPORTED int sync_log_reader_end(sync_log_reader_t *slr)
         slr->fd = -1;
     }
 
-    if (is_our_work_file) {
-        /* We were initialised with a sync log channel, whose
-         * log file we rename()d to the work file.  Now that
-         * we've done with the work file we can unlink it.
-         * Further checks at this point are just paranoia. */
-        if (slr->work_file && xunlink(slr->work_file) == -1) {
-            xsyslog_ev(LOG_ERR, "sync.log.unlink.failed",
-                       lf_s("sys.path", slr->work_file));
-            return IMAP_IOERROR;
-        }
-    }
-
-    return 0;
+    return r;
 }
 
 /*
