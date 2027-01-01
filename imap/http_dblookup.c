@@ -6,7 +6,7 @@
 #include "carddav_db.h"
 #include "http_carddav.h"
 #include "http_dav.h"
-#include "jmap_mail_query.h"
+#include "jmap_util.h"
 #include "json_support.h"
 #include "spool.h"
 #include "mboxlist.h"

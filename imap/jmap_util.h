@@ -8,6 +8,7 @@
 #include <jansson.h>
 #include <stdbool.h>
 
+#include "auth.h"
 #include "caldav_db.h"
 #include "carddav_db.h"
 #include "hash.h"
@@ -15,6 +16,7 @@
 #include "message.h"
 #include "mboxlist.h"
 #include "parseaddr.h"
+#include "ptrarray.h"
 #include "smtpclient.h"
 
 #define JMAP_SUBMISSION_HDR "Content-Description"
@@ -339,5 +341,24 @@ extern void jmap_alertid_encode(icalcomponent *valarm, struct buf *buf);
 /* Remove the per-user properties from a JSCalendar Event, including from
  * each of its recurrence overrides. */
 extern void jmap_calendarevent_remove_peruserprops(json_t *jevent);
+
+/* Set of addressbooks owned by userid and accessible by accountId */
+struct abook_set {
+    char *userid;
+    struct carddav_db *carddavdb;  // DAV DB for userid
+    ptrarray_t mbentrys;           // NULL = ALL abooks owned by userid
+};
+
+/* Given an 'accountid', along with its 'authstate', 'namespace', 'carddavdb',
+   return an array of 'abook_sets' corresponding to ALL addressbooks
+   to which accountid has access.
+*/
+extern ptrarray_t *jmap_get_accessible_addressbooks(const char *accountid,
+                                                    const struct auth_state *authstate,
+                                                    const struct namespace *namespace,
+                                                    struct carddav_db *carddavdb);
+
+/* Free an array of 'abook_sets' */
+extern void jmap_free_abook_sets(ptrarray_t *abook_sets);
 
 #endif /* JMAP_UTIL_H */

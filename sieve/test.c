@@ -26,6 +26,7 @@
 #include "tree.h"
 #include "sieve/sieve.h"
 #include "imap/global.h"
+#include "imap/ical_support.h"
 #include "imap/mailbox.h"
 #include "imap/mboxname.h"
 #include "imap/message.h"
