@@ -13,4 +13,9 @@ Note that this does not include versions with odd middle numbers: 3.13.x, for ex
 
 ## Reporting a Vulnerability
 
-To report a suspected security vulnerability in Cyrus, email [security@cyrus.topicbox.com](mailto:security@cyrus.topicbox.com)
+To report a suspected security vulnerability in Cyrus, [file a GitHub
+vulnerability
+report](https://github.com/cyrusimap/cyrus-imapd/security/advisories/new).  If
+you can't do that for some reason, you can email
+[security@cyrus.topicbox.com](mailto:security@cyrus.topicbox.com) -- but we
+really rather you'd file an issue on GitHub.
