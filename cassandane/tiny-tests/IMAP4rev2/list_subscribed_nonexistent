@@ -1,0 +1,33 @@
+#!perl
+use Cassandane::Tiny;
+
+#
+# LIST (SUBSCRIBED) must also work for a subscribed mailbox that
+# no longer exists once IMAP4rev2 is enabled.
+#
+sub test_list_subscribed_nonexistent
+    :NoAltNameSpace :min_version_3_7
+    ($self)
+{
+    my $talk = $self->{store}->get_client();
+
+    $talk->create("INBOX.gone");
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $talk->subscribe("INBOX.gone");
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+    $talk->delete("INBOX.gone");
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    my $res = $talk->_imap_cmd('ENABLE', 0, "enabled", "IMAP4rev2");
+    $self->assert_num_equals(1, $res->{imap4rev2});
+
+    my @results;
+    my %handlers = (
+        list => sub ($, $list) { push @results, $list },
+    );
+    $talk->_imap_cmd('LIST', 0, \%handlers, ['SUBSCRIBED'], "", "INBOX.gone");
+    $self->assert_str_equals('ok', $talk->get_last_completion_response());
+
+    $self->assert_num_equals(1, scalar @results);
+    $self->assert_str_equals("INBOX.gone", $results[0][2]);
+}

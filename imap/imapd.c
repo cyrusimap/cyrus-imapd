@@ -13931,7 +13931,7 @@ static void list_response(const char *extname, const mbentry_t *mbentry,
         /* IMAP4rev2 client used a denormalized mailbox name */
         oldname = xstrdup(listargs->denormalized);
     }
-    else if (client_capa & ENABLED_IMAP4REV2) {
+    else if (mbentry && (client_capa & ENABLED_IMAP4REV2)) {
         /* Has this mailbox been renamed?
            XXX  We store the name history in the I record. */
         mbentry_t *id_mbe = NULL;
