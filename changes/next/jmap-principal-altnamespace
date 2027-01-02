@@ -1,0 +1,25 @@
+Description:
+
+JMAP "Principal/get" and "Principal/query" now find the principals of other
+users who share calendars with the user when "altnamespace" is enabled.
+Previously only the user's own principal was found.
+
+
+Documentation:
+
+None.
+
+
+Config changes:
+
+None.
+
+
+Upgrade instructions:
+
+None.
+
+
+GitHub issue:
+
+None.

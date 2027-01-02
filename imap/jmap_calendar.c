@@ -9546,17 +9546,18 @@ static int principal_foreach(struct jmap_req *req, principal_foreach_fn proc, vo
     /* Find shared accounts */
     const char *prefix = config_getstring(IMAPOPT_CALENDARPREFIX);
     strarray_t patterns = STRARRAY_INITIALIZER;
-    char *userpat = strconcat("user.*.", prefix, NULL);
-    userpat[4] = jmap_namespace.hier_sep;
-    userpat[6] = jmap_namespace.hier_sep;
-    strarray_append(&patterns, userpat);
+    struct buf userpat = BUF_INITIALIZER;
+    /* In the alternate namespace, other users are below the user prefix */
+    buf_printf(&userpat, "%s%c*%c%s", jmap_namespace.isalt ?
+               config_getstring(IMAPOPT_USERPREFIX) : "user",
+               jmap_namespace.hier_sep, jmap_namespace.hier_sep, prefix);
+    strarray_appendm(&patterns, buf_release(&userpat));
     struct principal_foreach_rock myrock = {
         req, proc, rock, BUF_INITIALIZER, 0
     };
     int r = mboxlist_findallmulti(&jmap_namespace, &patterns, 0, req->userid,
                                   req->authstate, principal_foreach_cb, &myrock);
     strarray_fini(&patterns);
-    free(userpat);
     if (buf_len(&myrock.accountid)) {
         r = proc(req, buf_cstring(&myrock.accountid), myrock.rights, rock);
     }
